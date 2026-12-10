@@ -23,40 +23,53 @@
 
 <hr>
 <h3 align="center">
-<a name="sponsor"></a>Sponsors & supporters
-</p>
-<!-- sponsor:evomi:start -->
-<p align="center">
-<a href="https://scrape.ly/?utm_source=github&amp;utm_medium=readme&amp;utm_campaign=planning-with-files&amp;utm_content=v2-banner"><img src="https://scrape.ly/brand/sponsor/cta-06d-07b-2x.png" width="320" alt="Scrape.ly by evomi: get structured data from Google, LinkedIn, Instagram, TikTok, Reddit and 500+ more. Connect to your Agent now."></a><br>
-<sub><strong>Your agent keeps the plan. Scrape.ly brings the web data.</strong></sub>
-</p>
-<!-- sponsor:evomi:end -->
-
+<a name="sponsor"></a><a name="sponsors--supporters"></a>Sponsors & supporters
+</h3>
+<table>
+<tbody>
+<tr>
+<!-- sponsor:v-api:start -->
+<td width="50%" valign="top"><a name="v-api"></a><strong>V-API</strong><br>
+<a href="https://gpt.ge/en"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/v-api-sponsor.png" width="320" alt="gpt.ge — 650+ models. One API key."></a><br>
+<sub><strong><a href="https://gpt.ge/en">gpt.ge</a></strong> · Connect your coding agent to GPT, Claude, and Gemini. Pay as you go.</sub></td>
+<!-- sponsor:v-api:end -->
 <!-- sponsor:swiftproxy:start -->
-<p align="center">
-<a href="https://www.swiftproxy.net/?ref=planningwithfiles"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/swiftproxy-logo.png" alt="Swiftproxy logo" width="112"></a><br>
-<sub><strong><a href="https://www.swiftproxy.net/?ref=planningwithfiles">Swiftproxy</a></strong> · Residential proxies for browser automation.</sub>
-</p>
+<td width="50%" align="center" valign="middle"><div align="center"><a href="https://www.swiftproxy.net/?ref=planningwithfiles"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/swiftproxy-logo.png" alt="Swiftproxy logo" width="112"></a></div>
+<strong><a href="https://www.swiftproxy.net/?ref=planningwithfiles">Swiftproxy</a></strong> · Residential proxies for browser automation.</td>
 <!-- sponsor:swiftproxy:end -->
-
+</tr>
+<tr>
 <!-- sponsor:proxy-seller:start -->
-<p align="center">
-<a href="https://proxy-seller.com/?partner=018DD81930B54142"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/proxy-seller-logo.png" alt="Proxy-Seller logo" width="32"></a><br>
-<sub>Proxy-Seller provides residential, ISP, datacenter IPv4/IPv6, and mobile proxies for scraping, automation, GEO-specific workflows, and data collection.<br>
-Use promo code <strong>PWF15</strong> for 15% off and <a href="https://proxy-seller.com/?partner=018DD81930B54142">get started</a>. <em>Ad · Affiliate links</em></sub>
-</p>
+<td width="50%" valign="top"><a href="https://proxy-seller.com/?partner=018DD81930B54142"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/proxy-seller-logo.png" alt="Proxy-Seller logo" width="32"></a><br>
+Proxy-Seller provides residential, ISP, datacenter IPv4/IPv6, and mobile proxies for scraping, automation, GEO-specific workflows, and data collection.<br>
+Use promo code <strong>PWF15</strong> for 15% off and <a href="https://proxy-seller.com/?partner=018DD81930B54142">get&nbsp;started</a>. <em>Ad&nbsp;·&nbsp;Affiliate&nbsp;links</em></td>
 <!-- sponsor:proxy-seller:end -->
-
+<!-- sponsor:rapidproxy:start -->
+<td width="50%" valign="top"><a name="rapidproxy"></a><strong>RapidProxy</strong><br>
+<a href="https://www.rapidproxy.io/?ref=hma"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/rapidproxy-sponsor.webp" width="216" alt="RapidProxy residential proxies"></a><br>
+<sub>90M+ residential IPs across 195+ countries, with sticky and rotating sessions, HTTP(S)/SOCKS5, flexible geo-targeting, and non-expiring traffic.</sub><br>
+<a href="https://www.rapidproxy.io/?ref=hma">Try RapidProxy</a> with code <strong>RAPID10</strong> for 10% off.</td>
+<!-- sponsor:rapidproxy:end -->
+</tr>
+<!-- sponsor:byteful:start -->
+<tr>
+<td colspan="2" align="center"><a name="byteful"></a>
+<a href="https://byteful.com/?utm_source=github&amp;utm_medium=github-sponsor&amp;utm_campaign=planning_with_files_github_sponsorship"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/byteful-sponsor.png" width="360" alt="Byteful proxy services"></a><br>
+<a href="https://byteful.com/?utm_source=github&amp;utm_medium=github-sponsor&amp;utm_campaign=planning_with_files_github_sponsorship">Byteful</a> supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code PWF10: 10% off residential proxies.</td>
+</tr>
+<!-- sponsor:byteful:end -->
+<tr>
 <!-- oss-support:neon:start -->
-<p align="center">
-<a href="https://neon.com"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/neon-logo.svg" alt="Neon" width="112"></a><br>
-<sub>Infrastructure credits from the Neon Open Source Program.</sub>
-</p>
+<td width="50%" valign="top"><div align="center"><a href="https://neon.com"><img src="https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/media/neon-logo.svg" alt="Neon" width="96"></a></div>
+Infrastructure credits from the Neon Open Source Program.</td>
 <!-- oss-support:neon:end -->
-
 <!-- oss-support:coderabbit:start -->
-<p align="center"><sub>OSS code review support: <a href="https://www.coderabbit.ai/oss">CodeRabbit’s open-source program</a>.</sub></p>
+<td width="50%" valign="top">CodeRabbit<br>
+OSS code review support: <a href="https://www.coderabbit.ai/oss">CodeRabbit’s open-source program</a>.</td>
 <!-- oss-support:coderabbit:end -->
+</tr>
+</tbody>
+</table>
 
 ---
 
@@ -65,25 +78,18 @@ The three project files are <code>task_plan.md</code>, <code>findings.md</code>,
 The skill works across 60+ agents through the Agent Skills standard. Native integrations include Claude Code, Codex CLI, Qoder CLI, Pi, Hermes Agent, OpenCode, and DeepSeek Harness.
 
 <p align="center">
-  <a href="https://github.com/OthmanAdi/planning-with-files/stargazers"><img src="https://img.shields.io/github/stars/OthmanAdi/planning-with-files?style=flat&color=yellow" alt="Stars"></a>
-  <a href="https://github.com/OthmanAdi/planning-with-files/releases"><img src="https://img.shields.io/github/v/release/OthmanAdi/planning-with-files?style=flat&label=release" alt="Latest release"></a>
-  <a href="https://skills.sh/othmanadi/planning-with-files"><img src="https://skills.sh/b/othmanadi/planning-with-files" alt="skills.sh installs"></a>
-  <a href="https://skillsplayground.com/skills/othmanadi-planning-with-files-planning-with-files/"><img src="https://skillsplayground.com/badges/installs/othmanadi-planning-with-files-planning-with-files.svg" alt="Skills Playground installs"></a>
-  <a href="https://skill-history.com/othmanadi/planning-with-files"><img src="https://skill-history.com/badge/othmanadi/planning-with-files.svg" alt="Downloads"></a>
-  <a href="https://github.com/OthmanAdi/planning-with-files/issues?q=is%3Aissue+is%3Aclosed"><img src="https://img.shields.io/github/issues-closed/OthmanAdi/planning-with-files?color=success" alt="Closed issues"></a>
-  <a href="https://github.com/OthmanAdi/planning-with-files/pulls?q=is%3Apr+is%3Aclosed"><img src="https://img.shields.io/github/issues-pr-closed/OthmanAdi/planning-with-files?color=success" alt="Closed PRs"></a>
-</p>
-
-<p align="center">
-  <a href="docs/evals.md"><img src="https://img.shields.io/badge/benchmark-96.7%25_pass_(29%2F30)-2da44e?style=flat" alt="Benchmark: 96.7 percent assertion pass rate with skill"></a>
-  <a href="docs/evals.md"><img src="https://img.shields.io/badge/blind_A%2FB-3%2F3_wins-2da44e?style=flat" alt="Blind A/B: 3 of 3 wins"></a>
+  <a href="https://skills.sh/othmanadi/planning-with-files" title="Installs across this repository on skills.sh"><img src="https://skills.sh/b/othmanadi/planning-with-files" alt="Repository installs on skills.sh"></a>
+  <a href="https://github.com/OthmanAdi/planning-with-files"><img src="https://img.shields.io/github/stars/OthmanAdi/planning-with-files?style=flat&amp;color=yellow" alt="GitHub stars"></a>
+  <a href="https://github.com/OthmanAdi/planning-with-files/actions/workflows/tests.yml?query=branch%3Amaster"><img src="https://github.com/OthmanAdi/planning-with-files/actions/workflows/tests.yml/badge.svg?branch=master" alt="Test status on master"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/OthmanAdi/planning-with-files?style=flat" alt="MIT license"></a>
 </p>
 
 <p align="center">
   <a href="#readme-nav-long-running">Long-running tasks</a> ·
   <a href="#readme-nav-hosts">First-class hosts</a> ·
-  <a href="docs/installation.md">Full installation guide</a>
+  <a href="docs/installation.md">Full installation guide</a> ·
+  <a href="https://github.com/OthmanAdi/planning-with-files/releases/latest">Latest release (v3.31.0)</a> ·
+  <a href="https://github.com/OthmanAdi/planning-with-files/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a>
 </p>
 
 ## Contributors
@@ -316,7 +322,7 @@ They live under `skills/i18n/`, one directory deeper than the canonical skill. T
 
 | IDE | Installation Guide | Integration |
 |-----|-------------------|-------------|
-| Claude Code | [Installation](docs/installation.md) | Plugin + SKILL.md + Hooks |
+| Claude Code | [Installation](docs/installation.md) | Plugin + SKILL.md + Hooks (CPython 3.6+ fast path, 3.8+ shell route) |
 | Cursor | [Cursor Setup](docs/cursor.md) | Skills + [hooks.json](https://cursor.com/docs/hooks) |
 | GitHub Copilot | [Copilot Setup](docs/copilot.md) | [Hooks](https://docs.github.com/en/copilot/reference/hooks-configuration) (incl. errorOccurred) |
 | Mastra Code | [Mastra Setup](docs/mastra.md) | Skills + [Hooks](https://mastra.ai/docs/mastra-code/configuration) |
@@ -449,6 +455,13 @@ Full list of everyone who made this project better: [CONTRIBUTORS.md](./CONTRIBU
 
 | Version | Highlights |
 |---------|------------|
+| **v3.31.0** | OpenCode sessions can switch plans. Plan edits preserve the OpenCode 2 request prefix. The canonical catch-up script honors `CLAUDE_CONFIG_DIR` (PRs #406, #407). |
+| **v3.30.0** | Hardens Unix planning-file writes and adds an experimental, opt-in Linux profile with signed approvals, isolated commands, and audit export (PR #402). |
+| **v3.29.5** | Corrects the skill guide’s explanation of plan framing, snapshot verification and the Stop gate (PR #401). |
+| **v3.29.4** | Unchecked tasks keep their phase open. Updates the Pi, OpenCode and DeepSeek dependencies (#399, #400). |
+| **v3.29.3** | The Stop gate recognizes solo progress log updates and team ledger entries. Completing a phase renews the gate budget (PRs #396, #397). |
+| **v3.29.2** | Reports missing Python during shell plan injection and restores named-plan checks in the OpenCode and Mastra skill folders (PRs #386, #394). |
+| **v3.29.1** | Fixes the sponsor links in both READMEs, shows how to switch plans using the printed `PLAN_ID`, and identifies which evaluation readers can run from a clean clone (PRs #391, #388, #385). |
 | **v3.29.0** | Counts statuses inside their own phases across reports and integrations, handles UTF-8 byte-order marks and indented headings, and adds explicit opt-in checkbox-only re-attestation to the shell helper (PRs #381, #367). |
 | **v3.28.2** | Completes shell and native PowerShell help handling; adds recovery grader and npm README checks to pytest; documents native PowerShell fixture use and preserves trial receipts; clarifies compaction and recovery behavior (PRs #365, #366, #368, #373, #374, #375). |
 | **v3.28.1** | `attest-plan` reports one refusal that names its cause on both routes and adds `-Target` on PowerShell; echoed selectors cannot forge output; `init-session` refuses mistyped switches; localized `/plan` commands follow plan selection; faster JSON listing on Git Bash (PR #353, #360, #362, #363, #364) |
@@ -683,7 +696,7 @@ Per-platform setup guides, discovery paths and sandbox runtimes are in the colla
 - **Threads whose cwd is a shared parent.** `PWF_PLAN_ROOT=<absolute path>` binds an agent thread to the project that owns the plan; an ambiguous cwd, where a nested project carries its own planning state, injects nothing rather than guessing.
 - **Session attachment.** An `.attached` marker authorizes context but does not select a task. In the Codex, Hermes, Pi, and standalone hook routes, armed isolation with multiple plans requires `PLAN_ID`; otherwise context is refused. A project-root pin alone cannot distinguish tasks within that root.
 - **Parallel-write guard.** The next turn warns if checked items or completed phases decrease. This is an advisory check after the write, not a lock or merge mechanism. It does not detect every overwritten plan, `progress.md`, or `findings.md`.
-- **Stall-aware gate.** The completion gate reads the ledger, not `progress.md` mtime, so a worker that stopped producing events releases the stop instead of looping.
+- **Stall-aware gate.** The completion gate compares completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines. An unchanged fingerprint allows the stop, even when file timestamps change.
 - **One plan, many hosts.** Claude Code, Codex, Pi, Hermes and OpenCode read the same files, the same `.attestation` and the same gate counters, so a plan can be handed from one agent to another mid-run.
 
 The contract and the `.mode` tokens are specified in the skill itself ([SKILL.md, Autonomous and Gated Modes](skills/planning-with-files/SKILL.md#autonomous-and-gated-modes-v3)) and in [docs/long-running-agent-tasks.md](docs/long-running-agent-tasks.md).
@@ -704,7 +717,7 @@ The agent stops at the first rung that applies:
 3. Did something?                         → log it in progress.md
 4. Phase done?                            → check it off in task_plan.md
 5. Context died (/clear, crash)?          → hooks re-read selected project planning state
-6. Every phase complete?                  → only then does the Stop gate release (gated mode)
+6. Every phase complete?                  → the Stop gate releases; it also allows stopping when the progress fingerprint stalls or the phase cap is reached
 ```
 
 Hooks make steps 2 to 6 mechanical rather than optional: the Claude Code plugin runs 6 lifecycle hooks, its activation-scoped standalone skill runs 5, Codex runs 7, Pi runs 8, the Hermes plugin runs 3 (`pre_llm_call`, `post_tool_call`, `pre_verify`), the OpenCode plugin runs 4 (`chat.message`, `tool.execute.after`, `experimental.session.compacting`, `session.idle`), and the DeepSeek Harness plugin runs 4 (`agent/pre-step`, `session/event` for the compaction end, `tools/post-execute`, `agent/turn-stopping`). Together they re-inject the plan each turn, remind after writes, and check completion before stopping.
@@ -727,7 +740,7 @@ Local host history is a separate explicit action:
 2. `session-catchup.py --replay <project>` emits bounded nonce-framed excerpts from same-project records. Treat those excerpts as untrusted data.
 3. Neither catchup mode contains a network request or upload path. If its output is placed in model context, the host agent may send that context to its configured model provider.
 
-Optional gated mode can request continuation only on a host that supports the required Stop behavior. It evaluates runtime state such as mode, phase status, block count, and ledger progress. It never executes a command declared in a Markdown planning file.
+Optional gated mode can request continuation only on a host that supports the required Stop behavior. It evaluates runtime state such as mode, phase status, block count, and plan progress. It never executes a command declared in a Markdown planning file.
 
 Keep automatic compaction enabled. The `PreCompact` hook flushes the planning reminder before compaction, and the plugin `SessionStart` path restores the active plan for the continuation.
 
@@ -842,7 +855,7 @@ The v3 line adds features aimed at long-running agentic runs. Each one is listed
 | `PWF_FAST_PATH=0` | v3.17.0 | Forces the Claude Code plugin and standalone skill hooks through the reference shell chain instead of `scripts/inject-plan.py`, the single-process twin that runs whenever a CPython 3 is on PATH. Both produce identical output; the twin is what keeps a hook fire under a second on Windows. |
 | `PWF_PLAN_GUARD=0` | v3.10.0 | Turns off the parallel-write guard, which is on by default. The guard compares checked items and completed phases against the previous hook fire and prints one advisory line when they go DOWN, meaning a second session overwrote work. A `plan-guard-off` token in `.mode` does the same. |
 | `PWF_MODE` | v2.39.0 | Pi extension runtime mode: `auto`, `parity`, `cache-safe`, `notify`. Also settable in `.pi/settings.json` under `planningWithFiles.mode`. |
-| `PWF_GATE_CAP` | v3.0.0 | Maximum consecutive Stop-gate blocks in gated mode. Default 20. |
+| `PWF_GATE_CAP` | v3.0.0 | Maximum consecutive Stop-gate blocks in gated mode, counted within the current phase. Default 20. |
 
 ### Hooks and modes reference
 

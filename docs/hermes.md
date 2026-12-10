@@ -45,7 +45,7 @@ hermes plugins enable planning-with-files
 ### 3. Verify
 
 ```bash
-hermes plugins list        # planning-with-files ... enabled ... 0.3.0
+hermes plugins list        # planning-with-files ... enabled ... 0.3.1
 hermes chat
 > /pwf Night run
 > /pwf-status
@@ -132,10 +132,10 @@ Hermes fires `pre_verify` once per turn when the agent changed files and is abou
 
 1. `<plan-dir>/.mode` contains the `gate` token (only `/pwf --gated` or `init-session.sh --gated` write it).
 2. An `in_progress` status appears inside a phase block. Fenced examples and statuses quoted outside phase blocks do not activate the gate.
-3. The block counter `<plan-dir>/.stop_blocks` is below `PWF_GATE_CAP` (default 20).
-4. The ledger (`<plan-dir>/ledger-*.jsonl`) advanced since the previous block; a stall releases the turn.
+3. The block counter `<plan-dir>/.stop_blocks` is below `PWF_GATE_CAP` (default 20), counted within the current phase: a phase that completed since the previous block starts a fresh budget.
+4. The progress fingerprint changed since the previous block. It combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines; an unchanged fingerprint releases the turn.
 
-Every block increments the counter and records the ledger size, so the shell gate and the Hermes gate share one state. Limits that come from Hermes itself:
+Every block increments the counter and records the plan's progress fingerprint, so the shell gate and the Hermes gate share one state. Limits that come from Hermes itself:
 
 - The hook fires only on turns where the agent modified files. A turn that ends without edits is not gated.
 - Hermes caps continuations per turn at `agent.max_verify_nudges` (default 3). Raise it in `config.yaml` (`agent: { max_verify_nudges: 10 }`) for long autonomous runs.

@@ -13,7 +13,8 @@
  * - framed injection: bounded payload, content-derived nonce, DATA ONLY preamble
  * - attestation: autonomous and gated plans inject only with a matching SHA-256
  * - gate: mode token, in_progress phase (per-field max of both status formats),
- *   block cap PWF_GATE_CAP, ledger stall; shares .stop_blocks/.gate_last_ledger
+ *   block cap PWF_GATE_CAP that restarts when a phase completes, and a stall
+ *   check on phase counts, progress.md, and worker ledgers
  * - init: root or dated slug directory, .active_plan pointer, v3 markers
  */
 import * as crypto from "node:crypto"
@@ -24,7 +25,7 @@ import * as path from "node:path"
 export const VERSION = "1.0.0"
 export const BANNER = "[planning-with-files] ACTIVE PLAN — current state:"
 export const REMINDER =
-  "[planning-with-files] Update progress.md with what you just did. If a phase is now complete, update task_plan.md status."
+  "[planning-with-files] Update progress.md with what you just did. Check off verified items in task_plan.md before marking the phase complete."
 export const PLANNING_FILES = ["task_plan.md", "findings.md", "progress.md"] as const
 export const WRITE_LIKE_TOOLS = new Set(["write", "edit", "patch", "multiedit", "apply_patch"])
 
@@ -458,8 +459,7 @@ export function verifyPlan(root: string, planDir: string): Verified {
 /** The per-turn injection block for a resolved plan. */
 export function buildContext(root: string, planDir: string): string {
   const parts = [BANNER]
-  const id = planIdFor(root, planDir)
-  if (id !== "root") parts.push(`[planning-with-files] plan: ${id}`)
+  if (path.resolve(root) !== path.resolve(planDir)) parts.push(`[planning-with-files] plan: ${path.basename(planDir)}`)
   const verified = verifyPlan(root, planDir)
   if (!verified.ok) return `[planning-with-files] context blocked: ${verified.reason}`
   const head = selectLines(verified.plan.toString("utf8"), { head: READ_PREVIEW_LINES })
@@ -477,9 +477,11 @@ export function buildContext(root: string, planDir: string): string {
 
 /** What the compaction summary must carry so the continuation can resume. */
 export function compactionNote(root: string, planDir: string): string {
-  const id = planIdFor(root, planDir)
+  const location = path.resolve(root) === path.resolve(planDir)
+    ? "task_plan.md in the project root"
+    : `.planning/${path.basename(planDir)}/task_plan.md`
   const lines = [
-    `[planning-with-files] Compaction in progress. The active plan is ${id === "root" ? "task_plan.md in the project root" : `.planning/${id}/task_plan.md`}.`,
+    `[planning-with-files] Compaction in progress. The active plan is ${location}.`,
     "Flush any in-context progress to progress.md and keep the current phase, the next step, and open errors in the summary; the plan file itself is re-read from disk on the next turn.",
   ]
   const attestation = readText(attestationPathFor(root, planDir), 128)
@@ -491,22 +493,94 @@ export function compactionNote(root: string, planDir: string): string {
 // gate (parity with check-complete.sh --gate)
 // ---------------------------------------------------------------------------
 
+// Markdown uses four-column tab stops when locating a list item's content.
+function afterWhitespace(spaces: string, startColumn = 0): number {
+  let column = startColumn
+  for (const char of spaces) column += char === "\t" ? 4 - column % 4 : 1
+  return column
+}
+
+// Called only for visible Markdown, after fenced code and blockquotes are excluded.
+function stripHtmlComments(line: string): { text: string; open: boolean } {
+  const tokens = /\\.|`+|<!--/g
+  let codeTicks = 0
+  let from = 0
+  let text = ""
+  for (let token; (token = tokens.exec(line));) {
+    if (token[0][0] === "`") {
+      if (codeTicks === 0) codeTicks = token[0].length
+      else if (token[0].length === codeTicks) codeTicks = 0
+    } else if (token[0] === "<!--" && codeTicks === 0) {
+      text += line.slice(from, token.index) + " "
+      const close = line.indexOf("-->", tokens.lastIndex)
+      if (close < 0) return { text, open: true }
+      from = tokens.lastIndex = close + 3
+    }
+  }
+  return { text: text + line.slice(from), open: false }
+}
+
 function planPhases(text: string) {
-  const phases: { heading: string; statuses: string[] }[] = []
+  const phases: { heading: string; statuses: string[]; firstUncheckedLine?: number }[] = []
   let phase: (typeof phases)[number] | null = null
-  let fence = ""
-  let fenceLength = 0
+  const listColumns: number[] = []
+  let fence: RegExp | undefined
+  let fenceBase = 0
   let malformedHeading = false
-  for (const line of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-    if (fence) {
-      if (new RegExp(`^ {0,3}${fence}{${fenceLength},}[ \\t]*$`).test(line)) fence = ""
+  let inComment = false
+  for (const [index, rawLine] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
+    let line = rawLine
+    if (inComment) {
+      const close = line.indexOf("-->")
+      if (close < 0) continue
+      inComment = false
+      line = line.slice(close + 3)
+    }
+    const spaces = line.match(/^[ \t]*/)![0]
+    const content = line.slice(spaces.length)
+    if (!content) continue
+    const indent = afterWhitespace(spaces)
+    if (fence && indent >= fenceBase) {
+      if (indent <= fenceBase + 3 && fence.test(content)) fence = undefined
       continue
     }
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)
-    if (marker && (marker[1][0] !== "`" || !line.slice(marker[0].length).includes("`"))) {
-      fence = marker[1][0]; fenceLength = marker[1].length; continue
+    // A nonblank outdent also ends a fenced block nested in a list.
+    fence = undefined
+    while (listColumns.length && listColumns[listColumns.length - 1] > indent) listColumns.pop()
+    const base = listColumns[listColumns.length - 1] ?? 0
+    if (indent > base + 3 || content.startsWith(">")) continue
+
+    // A marker may start at most three spaces inside its containing block.
+    // Four spaces relative to the list's content column start a code sample.
+    let block = content
+    let blockBase = base
+    let markerColumn = indent
+    let inListItem = false
+    while (block) {
+      const item = block.match(/^([-+*]|[0-9]{1,9}[.)])([ \t]+|$)/)
+      if (!item) break
+      inListItem = true
+      const afterMarker = markerColumn + item[1].length
+      const padding = afterWhitespace(item[2], afterMarker) - afterMarker
+      blockBase = afterMarker + (padding > 0 && padding <= 4 ? padding : 1)
+      listColumns.push(blockBase)
+      block = padding > 4 ? "" : block.slice(item[0].length)
+      markerColumn = blockBase
     }
-    if (/^ {0,3}>/.test(line)) continue
+    if (!block) continue
+    const marker = block.match(/^(`{3,}|~{3,})/)
+    if (marker && (marker[1][0] !== "`" || !block.slice(marker[0].length).includes("`"))) {
+      fence = new RegExp("^" + marker[1][0] + "{" + marker[1].length + ",}[ \\t]*$")
+      fenceBase = blockBase
+      continue
+    }
+    if (block.startsWith(">")) continue
+    if (line.includes("<!--")) {
+      const visible = stripHtmlComments(line)
+      inComment = visible.open
+      line = visible.text
+    }
+    if (/^ {0,3}#{1,3}(?:[ \t]|$)/.test(line)) listColumns.length = 0
     if (/^ {0,3}### Phase(?:[ \t]|$)/.test(line)) {
       phase = { heading: line.trimStart().slice(4), statuses: [] }
       phases.push(phase)
@@ -515,79 +589,177 @@ function planPhases(text: string) {
       phase = null
     } else if (/^ {0,3}#{1,3}(?:[ \t]|$)/.test(line)) phase = null
     if (phase) {
+      if (phase.firstUncheckedLine === undefined && inListItem && /^\[ \](?:[ \t]|$)/.test(block)) {
+        phase.firstUncheckedLine = index + 1
+      }
       for (const match of line.matchAll(/\*\*Status:\*\*[ \t]+(pending|in_progress|complete)(?![A-Za-z0-9_])|\[(pending|in_progress|complete)\]/g)) {
         phase.statuses.push(match[1] || match[2])
       }
     }
   }
-  return { phases, invalidStructure: fence !== "" || malformedHeading }
+  // Direct Markdown edits can close a phase with tasks still open. Count it
+  // as active only when its declared status is unambiguous.
+  let uncheckedCompleteLine: number | undefined
+  for (const phase of phases) {
+    if (phase.firstUncheckedLine !== undefined && phase.statuses.length === 1 && phase.statuses[0] === "complete") {
+      phase.statuses[0] = "in_progress"
+      uncheckedCompleteLine ??= phase.firstUncheckedLine
+    }
+  }
+  return { phases, invalidStructure: fence !== undefined || malformedHeading, uncheckedCompleteLine }
 }
 
 export function gateCounts(text: string): { total: number; complete: number; in_progress: number; pending: number; invalid_structure?: true } {
-  const { phases, invalidStructure } = planPhases(text)
+  return countPhases(planPhases(text))
+}
+
+function countPhases({ phases, invalidStructure }: ReturnType<typeof planPhases>) {
   const count = (state: string) => phases.filter((p) => p.statuses.length === 1 && p.statuses[0] === state).length
   return {
     total: phases.length,
     complete: count("complete"),
     in_progress: phases.filter((p) => p.statuses.includes("in_progress")).length,
     pending: count("pending"),
-    ...(invalidStructure ? { invalid_structure: true } : {}),
+    ...(invalidStructure ? { invalid_structure: true as const } : {}),
   }
 }
 
 export function firstInProgressPhase(text: string): string {
-  return planPhases(text).phases.find((p) => p.statuses.includes("in_progress"))?.heading ?? ""
+  return activePhaseHeading(planPhases(text))
 }
 
-function readCounter(target: string): number {
-  const raw = (readText(target, 64) ?? "").trim()
-  return /^[0-9]+$/.test(raw) ? Number(raw) : 0
+function activePhaseHeading({ phases }: ReturnType<typeof planPhases>) {
+  return phases.find((p) => p.statuses.includes("in_progress"))?.heading ?? ""
 }
 
-export function ledgerLineCount(planDir: string): number {
-  let total = 0
-  let names: string[] = []
+function checklistNotice(line: number | undefined) {
+  return line === undefined ? "" : ` A phase marked complete has an unchecked task on line ${line} of task_plan.md.`
+}
+
+function readCounter(target: string, fallback = 0): number {
+  return parseCounter((readText(target, 64) ?? "").trim(), fallback)
+}
+
+function parseCounter(raw: string, fallback: number): number {
+  const value = Number(raw)
+  return /^[0-9]+$/.test(raw) && Number.isSafeInteger(value) ? value : fallback
+}
+
+/** Matches grep -c '': blank lines count, as does a final unterminated line. */
+function lineCount(target: string): number {
+  if (!isRegularFile(target)) return 0
   try {
-    names = fs.readdirSync(planDir).filter((n) => n.startsWith("ledger-") && n.endsWith(".jsonl"))
+    const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
+    try {
+      const buffer = Buffer.allocUnsafe(64 * 1024)
+      let lines = 0
+      let last = 10
+      let length: number
+      while ((length = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+        for (let i = 0; i < length; i += 1) if (buffer[i] === 10) lines += 1
+        last = buffer[length - 1]
+      }
+      return lines + (last === 10 ? 0 : 1)
+    } finally {
+      fs.closeSync(fd)
+    }
   } catch {
     return 0
   }
-  for (const name of names.sort()) {
-    const text = readText(path.join(planDir, name))
-    if (text === null) continue
-    if (text.length === 0) continue
-    // grep -c "" semantics: every newline-terminated line counts, a final
-    // unterminated line counts once, empty lines count
-    total += text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
+}
+
+export function ledgerLineCount(planDir: string): number {
+  let names: string[]
+  try {
+    names = fs.readdirSync(planDir)
+  } catch {
+    return 0
   }
-  return total
+  return names
+    .filter((name) => name.startsWith("ledger-") && name.endsWith(".jsonl"))
+    .reduce((total, name) => total + lineCount(path.join(planDir, name)), 0)
+}
+
+const GATE_COUNTER = ".stop_blocks"
+const GATE_COMPLETE = ".gate_last_complete"
+const GATE_PROGRESS = ".gate_last_progress"
+const GATE_LEGACY_LEDGER = ".gate_last_ledger"
+
+function gateSidecarPath(planDir: string, name: string): string {
+  const target = path.join(planDir, name)
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false })
+  if (stat && (!stat.isFile() || stat.nlink > 1)) throw new Error(`Unsafe gate sidecar: ${target}`)
+  return target
+}
+
+function writeGateSidecar(target: string, value: number | string): void {
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`
+  const fd = fs.openSync(tmp, "wx")
+  try {
+    try {
+      fs.writeFileSync(fd, `${value}\n`, "utf8")
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.renameSync(tmp, target)
+  } finally {
+    fs.rmSync(tmp, { force: true })
+  }
 }
 
 /** Returns the continuation message when the stop must be held, otherwise null. */
 export function evaluateGate(root: string, planDir: string, env: Env): string | null {
-  if (env.PLANNING_DISABLED === "1") return null
+  if (env.PLANNING_DISABLED === "1" || !isRealDir(planDir)) return null
   const tokens = modeTokens(root, planDir)
   if (!tokens || !tokens.includes("gate")) return null
   const text = readText(path.join(planDir, "task_plan.md"))
   if (text === null) return null
-  const counts = gateCounts(text)
+  const plan = planPhases(text)
+  const counts = countPhases(plan)
   if (counts.total <= 0 || counts.in_progress <= 0) return null
-  const capRaw = (env.PWF_GATE_CAP ?? "").trim()
-  const cap = /^[0-9]+$/.test(capRaw) ? Number(capRaw) : 20
-  const blocks = readCounter(path.join(planDir, ".stop_blocks"))
-  const ledgerPrev = readCounter(path.join(planDir, ".gate_last_ledger"))
-  const ledgerNow = ledgerLineCount(planDir)
-  if (blocks >= cap) return null
-  if (blocks > 0 && ledgerNow === ledgerPrev) return null
-  const phase = (firstInProgressPhase(text) || "unknown phase").replace(/[\x01-\x1f]/g, " ")
-  const next = blocks + 1
+  const cap = parseCounter((env.PWF_GATE_CAP ?? "").trim(), 20)
+  if (cap === 0) return null
+
+  let next: number
   try {
-    writeText(path.join(planDir, ".stop_blocks"), `${next}\n`)
-    writeText(path.join(planDir, ".gate_last_ledger"), `${ledgerNow}\n`)
+    const counterFile = gateSidecarPath(planDir, GATE_COUNTER)
+    const completeFile = gateSidecarPath(planDir, GATE_COMPLETE)
+    const progressFile = gateSidecarPath(planDir, GATE_PROGRESS)
+    let blocks = readCounter(counterFile)
+    const completePrev = readCounter(completeFile, -1)
+    if (completePrev >= 0 && counts.complete > completePrev) {
+      // Reset before recording the increase so a failed write can be retried.
+      writeGateSidecar(counterFile, 0)
+      blocks = 0
+    }
+    // Observe decreases even at the cap, so re-completing a phase resets it.
+    if (counts.complete !== completePrev) writeGateSidecar(completeFile, counts.complete)
+
+    let previous = (readText(progressFile, 128) ?? "").trim()
+    const migrate = blocks > 0 && !/^[0-9]+(?:\|[0-9]+){3}$/.test(previous)
+    if (blocks >= cap && !migrate) return null
+
+    const planProgress = `${counts.complete}|${counts.in_progress}|${lineCount(path.join(planDir, "progress.md"))}`
+    const progressNow = `${planProgress}|${ledgerLineCount(planDir)}`
+    if (migrate) {
+      // Older installs only tracked worker lines. Preserve their counter
+      // and establish a baseline for subsequent solo progress.
+      const ledgerPrev = readCounter(path.join(planDir, GATE_LEGACY_LEDGER))
+      previous = `${planProgress}|${ledgerPrev}`
+    }
+    if (blocks >= cap || (blocks > 0 && progressNow === previous)) {
+      if (migrate) writeGateSidecar(progressFile, previous)
+      return null
+    }
+
+    next = blocks + 1
+    writeGateSidecar(progressFile, progressNow)
+    writeGateSidecar(counterFile, next)
   } catch {
-    // counters are best effort; the cap still holds on the next read
+    return null
   }
-  return `[planning-with-files] Gated plan incomplete: phase '${phase}' is in_progress (${counts.complete}/${counts.total} complete, gate block ${next}/${cap}). Finish or update the plan, then stop.`
+  const phase = (activePhaseHeading(plan) || "unknown phase").replace(/[\x01-\x1f]/g, " ")
+  return `[planning-with-files] Gated plan incomplete: phase '${phase}' is in_progress (${counts.complete}/${counts.total} complete, gate block ${next}/${cap}).${checklistNotice(plan.uncheckedCompleteLine)} Finish or update the plan, then stop.`
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +792,8 @@ const FALLBACK_TEMPLATES: Record<(typeof PLANNING_FILES)[number], string> = {
     "Phase 1",
     "",
     "## Phases",
+    "",
+    "Check off each verified task. Mark the phase complete when no open tasks remain.",
     "",
     "### Phase 1: Requirements & Discovery",
     "- [ ] Understand user intent",
@@ -783,11 +957,9 @@ export function writeAttestation(root: string, planDir: string): string {
 
 export function applyV3Mode(root: string, planDir: string, mode: "autonomous" | "gated"): { marker: string; attestation: string } {
   return withAttestationWriter(root, planDir, target => {
-    writeText(path.join(planDir, ".stop_blocks"), "0\n")
-    try {
-      fs.unlinkSync(path.join(planDir, ".gate_last_ledger"))
-    } catch {
-      // absent is fine
+    writeGateSidecar(gateSidecarPath(planDir, GATE_COUNTER), 0)
+    for (const name of [GATE_COMPLETE, GATE_PROGRESS, GATE_LEGACY_LEDGER]) {
+      fs.rmSync(path.join(planDir, name), { force: true })
     }
     writeText(path.join(planDir, ".nonce"), `${crypto.randomBytes(8).toString("hex")}\n`)
     const marker = mode === "gated" ? "autonomous gate" : "autonomous"
@@ -866,8 +1038,7 @@ export function extractCurrentPhase(text: string): string {
   return firstInProgressPhase(text) || "No phase found"
 }
 
-export function summarizeStatus(root: string, env: Env): StatusResult {
-  const resolved = resolvePlan(root, { explicit: true }, env)
+export function summarizeStatus(root: string, env: Env, resolved = resolvePlan(root, { explicit: true }, env)): StatusResult {
   const conflicts = nestedLivePlans(root)
   if (!resolved.planDir) {
     const message = resolved.multiple
@@ -893,8 +1064,7 @@ export function summarizeStatus(root: string, env: Env): StatusResult {
   }
 }
 
-export function checkComplete(root: string, env: Env): { complete: boolean; message: string; plan_id?: string; counts?: ReturnType<typeof gateCounts> } {
-  const resolved = resolvePlan(root, { explicit: true }, env)
+export function checkComplete(root: string, env: Env, resolved = resolvePlan(root, { explicit: true }, env)): { complete: boolean; message: string; plan_id?: string; counts?: ReturnType<typeof gateCounts> } {
   if (!resolved.planDir) {
     return {
       complete: false,
@@ -907,12 +1077,13 @@ export function checkComplete(root: string, env: Env): { complete: boolean; mess
   if (text === null) {
     return { complete: false, message: "[planning-with-files] Plan read error: phase completion unavailable." }
   }
-  const counts = gateCounts(text)
+  const plan = planPhases(text)
+  const counts = countPhases(plan)
   const complete = !counts.invalid_structure && counts.total > 0 && counts.complete >= counts.total
   const message = complete
     ? `[planning-with-files] ALL PHASES COMPLETE (${counts.complete}/${counts.total}). If the user has additional work, add new phases to task_plan.md before starting.`
     : counts.invalid_structure
       ? "[planning-with-files] Plan format error: phase completion unavailable."
-      : `[planning-with-files] Plan incomplete: ${counts.complete}/${counts.total} phases complete, ${counts.in_progress} in_progress.`
+      : `[planning-with-files] Plan incomplete: ${counts.complete}/${counts.total} phases complete, ${counts.in_progress} in_progress.${checklistNotice(plan.uncheckedCompleteLine)}`
   return { complete, message, plan_id: planIdFor(root, resolved.planDir), counts }
 }

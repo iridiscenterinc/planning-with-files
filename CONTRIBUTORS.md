@@ -12,6 +12,9 @@ These amazing people have contributed code, documentation, or significant improv
 
 ### Major Contributions
 
+- **[Rachid (@m3asmi)](https://github.com/m3asmi)** ([PR #402](https://github.com/OthmanAdi/planning-with-files/pull/402))
+  - Hardened Unix planning-file writes and contributed the experimental Linux planning profile, including its installer, witness service, and audit tools.
+
 - **[@kaichen](https://github.com/kaichen)** - [PR #9](https://github.com/OthmanAdi/planning-with-files/pull/9)
   - Converted the repository to Claude Code plugin structure
   - Enabled marketplace installation
@@ -83,7 +86,8 @@ These amazing people have contributed code, documentation, or significant improv
   - Added Pi Agent support with full skill integration
   - **Impact:** Expands the skill to the Pi Agent ecosystem
 
-- **[@mvanhorn](https://github.com/mvanhorn)** (Matt Van Horn) - [PR #115](https://github.com/OthmanAdi/planning-with-files/pull/115), [PR #174](https://github.com/OthmanAdi/planning-with-files/pull/174), [PR #175](https://github.com/OthmanAdi/planning-with-files/pull/175), [PR #310](https://github.com/OthmanAdi/planning-with-files/pull/310)
+- **[@mvanhorn](https://github.com/mvanhorn)** (Matt Van Horn) - [PR #115](https://github.com/OthmanAdi/planning-with-files/pull/115), [PR #174](https://github.com/OthmanAdi/planning-with-files/pull/174), [PR #175](https://github.com/OthmanAdi/planning-with-files/pull/175), [PR #310](https://github.com/OthmanAdi/planning-with-files/pull/310), [PR #386](https://github.com/OthmanAdi/planning-with-files/pull/386)
+  - Added missing-interpreter diagnostics to the shell injector and plan doctor.
   - Added the public file-only recovery fixture with separate trial arms, run receipts and an objective grader.
   - Added analytics workflow template with `--template analytics` flag on `init-session.sh` and `init-session.ps1`
   - Created `analytics_task_plan.md` with 4 analytics-specific phases (Data Discovery, Exploratory Analysis, Hypothesis Testing, Synthesis)
@@ -107,7 +111,32 @@ These amazing people have contributed code, documentation, or significant improv
 
 ### Other Contributors
 
-- **[Eapp1e](https://github.com/Eapp1e)** — [PR #368](https://github.com/OthmanAdi/planning-with-files/pull/368)
+- **[@agerescue](https://github.com/agerescue)**, [PR #406](https://github.com/OthmanAdi/planning-with-files/pull/406)
+  - Updated Claude Code transcript lookup to honor `CLAUDE_CONFIG_DIR` and tested custom, empty and default configurations.
+
+- **[NginxL](https://github.com/NginxL)**, [PR #401](https://github.com/OthmanAdi/planning-with-files/pull/401)
+  - Verified how the injector frames plan content and corrected the skill guide’s description of delimiters and attestation.
+
+- **[Lê Trung Hiển](https://github.com/hienlt0610)**, [issue #399](https://github.com/OthmanAdi/planning-with-files/issues/399)
+  - Reported that a phase could be marked complete while its verification steps remained unchecked.
+
+- **[@ujjwalD16](https://github.com/ujjwalD16)**, [issue #400](https://github.com/OthmanAdi/planning-with-files/issues/400)
+  - Reported 84 dependency advisories and supplied the affected versions and advisory IDs.
+
+- **[YruLoz](https://github.com/YruLoz)** — [PR #396](https://github.com/OthmanAdi/planning-with-files/pull/396)
+  - Renewed the gate budget when a phase completes, including after a phase reopens, while preserving worker ledger progress.
+
+- **[Andrew Chen](https://github.com/chuenchen309)** — [PR #394](https://github.com/OthmanAdi/planning-with-files/pull/394)
+  - Traced the OpenCode and Mastra Stop failures to stale packaged checkers and fixed the sync manifest.
+
+- **[Arian Valdivieso](https://github.com/arianvaldivieso)** — [PR #385](https://github.com/OthmanAdi/planning-with-files/pull/385)
+  - Clarified how to read the historical evaluation results and where to run the public recovery fixture. [@avaldivieso-meraki](https://github.com/avaldivieso-meraki) submitted the change.
+
+- **[inverteum](https://github.com/inverteum)** — [PR #388](https://github.com/OthmanAdi/planning-with-files/pull/388)
+  - Updated the quick start to use the printed plan ID and explained how to select a plan when several exist.
+
+- **[Eapp1e](https://github.com/Eapp1e)** — [PR #368](https://github.com/OthmanAdi/planning-with-files/pull/368), [PR #397](https://github.com/OthmanAdi/planning-with-files/pull/397)
+  - Added phase and progress log signals to the Stop gate and tested the decisions across multiple turns.
   - Made `init-session.ps1 -?` print usage on native Windows PowerShell 5.1 and PowerShell 7 while preserving unknown-switch refusal.
 
 - **[BingEdward](https://github.com/7487)** — [PR #362](https://github.com/OthmanAdi/planning-with-files/pull/362)
@@ -481,6 +510,9 @@ These developers have created forks that extend the functionality:
 
 Thank you to everyone who reported issues, provided feedback, and helped test fixes:
 
+- **[@mouhmmad](https://github.com/mouhmmad)**, [Issue #393](https://github.com/OthmanAdi/planning-with-files/issues/393) and [Issue #395](https://github.com/OthmanAdi/planning-with-files/issues/395)
+  - Measured OpenCode 2 cache misses after planning-file edits, tested a fixed-reminder approach locally and specified session-scoped plan switching.
+
 - **[Piotr Maziarz](https://github.com/Vyzygota)**, [Issue #328](https://github.com/OthmanAdi/planning-with-files/issues/328)
   - Reproduced the Hermes gateway's process-wide plan-selection gap and specified session binding, cross-root selection and concurrency requirements, implemented in v3.25.0.
 - [@nazeshinjite](https://github.com/nazeshinjite) - Issue #133 (Stop hook portability failure on Windows Git Bash — two-root-cause diagnosis with full Claude output, fixed in v2.34.1)
@@ -533,6 +565,6 @@ If you've contributed and don't see your name here, please open an issue! We wan
 
 ---
 
-**Total Contributors:** 115 (114 community contributors plus the maintainer)
+**Total Contributors:** 125 (124 community contributors plus the maintainer)
 
-*Last updated: 2026-11-20*
+*Last updated: 2026-12-09*

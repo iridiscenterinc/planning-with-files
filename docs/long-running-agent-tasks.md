@@ -21,8 +21,8 @@ Started with `--gated`. It adds a Stop gate on top of autonomous behavior: the g
 1. The `.mode` file says `gate`.
 2. An `in_progress` phase exists.
 3. `stop_hook_active` is false (already inside a forced continuation means allow).
-4. The block count is below the cap (default 20, `PWF_GATE_CAP` to override).
-5. The ledger progressed since the previous block.
+4. The block count is below the cap (default 20, `PWF_GATE_CAP` to override), counted within the current phase.
+5. The progress fingerprint changed since the previous block. It combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines.
 
 Any single failure allows the stop. An incomplete plan alone never traps a session.
 
@@ -30,15 +30,21 @@ Any single failure allows the stop. An incomplete plan alone never traps a sessi
 
 An unattended loop needs bounded behavior independent of host quirks:
 
-- a persistent block counter in `.planning/<id>/.stop_blocks`, reset at init-session
-- a cap (default 20) on consecutive blocks; at the cap the gate allows the stop
-- stall detection: no new ledger line since the previous block means the model is not progressing, so the gate allows the stop
+- a persistent block counter in `.planning/<id>/.stop_blocks`, reset at init-session and restarted by a completed phase
+- a cap (default 20) on consecutive blocks within a phase; at the cap the gate allows the stop
+- stall detection: the fingerprint combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines. An unchanged fingerprint means the model is not progressing, so the gate allows the stop
 
 The counter and the stall detector are deterministic; `stop_hook_active` and host block caps are backstops. Enforcement is host-aware: hard block on Claude Code, Codex, and Continue; follow-up injection on Cursor, Pi, and Kiro; notify-only elsewhere.
 
 ## The run ledger
 
-In v3 modes the machine record of the run is an append-only JSONL file, `.planning/<id>/ledger-<agent>.jsonl`, one JSON object per line. What reaches the model each turn is a fixed-shape summary from `ledger-summary.sh`: tick count, phases complete/total, the in-progress phase heading, and the last event type per agent. No free text from disk enters context and the block carries no timestamps, so it is KV-cache stable by construction. The gate's stall detector reads the ledger, a semantic signal, rather than file mtimes.
+In v3 modes the machine record of the run is an append-only JSONL file, `.planning/<id>/ledger-<agent>.jsonl`, one JSON object per line. What reaches the model each turn is a fixed-shape summary from `ledger-summary.sh`: tick count, phases complete/total, the in-progress phase heading, and the last event type per agent. No free text from disk enters context and the block carries no timestamps, so it is KV-cache stable by construction. The gate's stall detector compares completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines rather than file mtimes.
+
+On Linux, macOS, and BSD, the ledger writer uses Python 3 for file locking and writes. It checks `/usr/bin/python3`, `/usr/local/bin/python3`, and `/opt/homebrew/bin/python3`. If Python is installed elsewhere, set `PWF_TRUSTED_PYTHON` in the environment that launches the agent to the absolute path of a trusted Python 3 executable. The writer checks that setting first.
+
+The Unix writer caps each agent ledger at 256 KiB. If the next row would exceed that limit and fewer than 32 ledgers exist, keep the full ledger and retry with an unused name such as `--agent main-part2`. Both files contribute to the plan's tick sequence and the gate's line count.
+
+In **autonomous and gated mode**, a legacy ledger already larger than 256 KiB prevents the hooks from injecting plan context. Roll over to a fresh plan before continuing. Other modes can retain larger legacy files if all ledgers fit the writer's combined scan budget of 32 files and 8 MiB. Rollover is also required when an append exceeds the combined byte budget or needs a new ledger with all 32 slots in use. See [legacy ledger rollover](legacy-ledger-rollover.md).
 
 ## Attestation for unattended loops
 

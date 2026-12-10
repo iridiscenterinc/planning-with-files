@@ -4,6 +4,99 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.31.0] - 2026-12-09
+
+### Added
+
+- OpenCode sessions can list, select and switch active plans with `pwf_select`. Resuming a session restores its selection (#395, PR #407).
+
+### Fixed
+
+- OpenCode 2 now appends the planning frame at the end of the model request. Editing a plan or its progress file keeps the system instructions and preceding conversation stable (#392, #393, PR #407).
+- Concurrent shell sessions starting a plan with the same name now reserve separate directories before writing their planning files.
+- The canonical session catch-up script and its eight synchronized IDE copies now find Claude Code transcripts under `$CLAUDE_CONFIG_DIR/projects` when the variable is set. An empty or unset value keeps the `~/.claude/projects` default (#405, PR #406).
+
+### Thanks
+
+- @agerescue reported the custom transcript directory issue and contributed the fix and regression tests (#405, PR #406).
+- @mouhmmad traced the cache misses to changes in the system prompt, measured them in real sessions and described the plan-switching workflow (#392, #393, #395).
+
+## [3.30.0] - 2026-12-06
+
+### Added
+
+- Added an experimental, opt-in Linux planning profile with isolated command execution, signed approvals, an independent witness, and audit export ([#402](https://github.com/OthmanAdi/planning-with-files/pull/402)).
+
+### Security
+
+- Hardened Unix plan initialization, snapshot handling, and ledger writes. Named plans are selected after their files and mode are ready. Failed ledger appends report the error and release a new ledger slot when rollback succeeds.
+- Restricted the Tessl apply command to users with repository write access and open feature branches in the same repository.
+
+### Thanks
+
+- @m3asmi contributed the filesystem hardening, the experimental Linux profile, and its tests ([PR #402](https://github.com/OthmanAdi/planning-with-files/pull/402)).
+
+## [3.29.5] - 2026-12-05
+
+### Fixed
+
+- Corrected the skill guide’s description of how the injector frames plan content and verifies the saved digest. The Stop gate checks phase and progress state (#401).
+
+### Thanks
+
+- @NginxL traced the framing and hashing behavior and corrected the outdated documentation (PR #401).
+
+## [3.29.4] - 2026-12-03
+
+### Fixed
+
+- A phase with an unchecked task stays in progress even if its status was edited to `complete`. The phase status helper identifies the unfinished item before changing the file. Plans without checklists still use phase status alone (#399).
+
+### Security
+
+- Updated the Pi, OpenCode and DeepSeek adapter dependency trees. The OpenCode plugin uses Zod directly and the main npm package treats the Pi host as an optional peer. Installing the skill alone no longer installs the Pi host (#400).
+
+### Thanks
+
+- @hienlt0610 reported the discrepancy between phase status and unchecked tasks (#399).
+- @ujjwalD16 identified the dependency advisories and supplied the affected versions (#400).
+
+## [3.29.3] - 2026-11-28
+
+### Fixed
+
+- Gated runs recognize changes to phase status, progress log lines and worker ledger lines. An unchanged turn can stop. Completing a phase renews the block budget, including when a reopened phase is completed again (#376, PRs #396 and #397).
+
+### Thanks
+
+- @Eapp1e added the plan and progress log checks and the multi-turn shell and PowerShell tests (PR #397).
+- @YruLoz added phase-budget renewal, preserved worker ledger progress and covered reopened phases (PR #396).
+
+## [3.29.2] - 2026-11-28
+
+### Fixed
+
+- The Claude Code shell injector reports when a plan is present and no usable Python 3.8+ interpreter is available. The plan doctor reports the interpreter check separately (PR #386, #378).
+- The OpenCode and Mastra skill folders now ship the current shell and PowerShell completion checkers and the resolver needed to validate named plans on Windows (PR #394).
+
+### Thanks
+
+- Matt Van Horn (@mvanhorn) added and tested the missing-interpreter diagnostic (PR #386).
+- Andrew Chen (@chuenchen309) traced the packaged Stop failure and fixed the sync manifest (PR #394).
+
+## [3.29.1] - 2026-11-23
+
+### Fixed
+
+- The quick start uses the exact `PLAN_ID` printed by the initializer, including the suffix it adds when a name is reused. It explains how to pin and switch plans when a project has more than one (PR #388, #382).
+- The evaluation guide identifies the historical benchmark procedure as an outline, removes a broken link to local data and points readers to the public file-only recovery fixture (PR #385, #384).
+- The `#sponsor` and `#sponsors--supporters` links both lead to the sponsor heading in the repository and npm READMEs (PR #391).
+
+### Thanks
+
+- Arian Valdivieso (@arianvaldivieso) wrote the evaluation guide correction, submitted by @avaldivieso-meraki (PR #385).
+- @inverteum corrected the named-plan examples and explained when each host needs its own `PLAN_ID` (PR #388).
+
 ## [3.29.0] - 2026-11-20
 
 ### Added

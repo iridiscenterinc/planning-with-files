@@ -1,6 +1,6 @@
 {
   "name": "dsh-planning-with-files",
-  "version": "1.0.2",
+  "version": "1.0.5",
   "description": "Native DeepSeek Harness (dsh) plugin for planning-with-files: per-turn plan injection, write reminders, compaction recovery, a turn-stopping completion gate, /pwf and /pwf-status commands, and pwf_init / pwf_status / pwf_check tools.",
   "type": "module",
   "main": "dist/index.js",
@@ -71,6 +71,6 @@
     "@deepseek-ai/schemastery": "3.18.4",
     "@types/node": "^22.10.1",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^4.1.12"
   }
 }

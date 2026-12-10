@@ -4,13 +4,13 @@ Native [OpenCode](https://opencode.ai) plugin for [planning-with-files](https://
 
 ## Install
 
-Version 1.2.0 supports OpenCode 1.18.21 and OpenCode 2.0.21. For OpenCode 2, add the plugin to `opencode.json` (project) or `~/.config/opencode/opencode.json` (global):
+Version 1.2.3 supports OpenCode 1.18.21 and OpenCode 2.0.21. For OpenCode 2, add the plugin to `opencode.json` (project) or `~/.config/opencode/opencode.json` (global):
 
-Source version 1.2.1 adds `attestationValid` to status. The pinned installation examples below remain on 1.2.0 until the separate npm publication.
+The plugin reports attestation validity, tracks both solo and team progress at the Stop gate, and keeps a phase open while it contains unchecked tasks.
 
 ```json
 {
-  "plugins": ["opencode-planning-with-files@1.2.0"]
+  "plugins": ["opencode-planning-with-files@1.2.3"]
 }
 ```
 
@@ -19,11 +19,11 @@ OpenCode 1 uses the singular `plugin` key:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugin": ["opencode-planning-with-files@1.2.0"]
+  "plugin": ["opencode-planning-with-files@1.2.3"]
 }
 ```
 
-OpenCode installs the package on the next start. Install the skill text as well so the agent knows the workflow:
+OpenCode installs the package on the next start. The v3.31.0 GitHub release includes plugin 1.3.0 source with the session selector and request-tail injection. The npm examples above use published version 1.2.3. Install the skill text as well so the agent knows the workflow:
 
 ```bash
 npx skills add OthmanAdi/planning-with-files --skill planning-with-files -g
@@ -35,7 +35,7 @@ That command lands in `~/.agents/skills/planning-with-files/`, one of the paths 
 
 | Behavior | OpenCode 2 | OpenCode 1 |
 |---|---|---|
-| Inject framed planning context | `session.hook("context")`, added to the model request | `chat.message`, added as a synthetic message part |
+| Inject framed planning context | A request-only message after the conversation history, keeping edits out of the system prefix | `chat.message`, added as a synthetic message part |
 | Remind after writes | `tool.hook("execute.after")`, preserving output and attachments | `tool.execute.after` |
 | Preserve the plan pointer and hash during compaction | `session.hook("compaction")` | `experimental.session.compacting` |
 | Continue an unfinished gated plan | `session.status` with an `idle` status | `session.idle` |
@@ -43,7 +43,7 @@ That command lands in `~/.agents/skills/planning-with-files/`, one of the paths 
 
 The tools are `pwf_init` (root or `.planning/<date>-<slug>/`, `mode: autonomous` or `gated` with attestation), `pwf_status` and `pwf_check`. Write reminders apply to `write`, `edit`, `patch`, `multiedit` and `apply_patch`.
 
-Plan selection honors `PLAN_ID`. Without it, multiple named plans produce an ambiguity notice; a single named plan or the legacy root plan can be selected. The completion gate uses `PWF_GATE_CAP` (default 20) and ledger stall detection to release the session. Child sessions are never re-prompted.
+Call `pwf_select({})` to list plans. Pass a returned ID in `pwf_select({"plan_id":"my-plan"})` to select or switch, or pass an empty string to clear the selection. Each session remembers its choice when resumed. Without a session selection, the adapter honors `PLAN_ID` and asks for a choice when several named plans are active. The completion gate uses `PWF_GATE_CAP` (default 20) and ledger stall detection to release the session. Child sessions are never re-prompted.
 
 Local v2 wrappers must re-export the default definition: `export { default } from "./path/to/dist/index.js"`. The default definition also carries the v1 `server` entry, and the named `PlanningWithFiles` factory remains available.
 

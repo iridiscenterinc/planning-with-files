@@ -284,17 +284,123 @@ describe("injection", () => {
 })
 
 describe("gate", () => {
+  it.each(["1", "20"])("starts a new block budget after a completed phase with cap %s", (cap) => {
+    const dir = slugPlan(root, "2026-09-02-run", { mode: "autonomous gate", attest: true, pointer: true })
+    const gateEnv = { ...env, PWF_GATE_CAP: cap }
+    expect(evaluateGate(root, dir, gateEnv)).toContain(`gate block 1/${cap}`)
+    expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    fs.writeFileSync(path.join(dir, "task_plan.md"),
+      "### Phase 1: Review\n**Status:** complete\n"
+      + "### Phase 2: Build the adapter\n**Status:** complete\n"
+      + "### Phase 3: Verify\n**Status:** in_progress\n")
+    expect(evaluateGate(root, dir, gateEnv)).toContain(`(2/3 complete, gate block 1/${cap})`)
+    expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    const plan = path.join(dir, "task_plan.md")
+    const completed = fs.readFileSync(plan, "utf8")
+    fs.writeFileSync(plan, completed.replace("**Status:** complete", "**Status:** pending"))
+    const reopened = evaluateGate(root, dir, gateEnv)
+    if (cap === "1") expect(reopened).toBeNull()
+    else expect(reopened).toContain("gate block 2/20")
+    fs.writeFileSync(plan, completed)
+    expect(evaluateGate(root, dir, gateEnv)).toContain(`(2/3 complete, gate block 1/${cap})`)
+  })
+
   it("blocks, counts, stalls and caps like check-complete.sh --gate", () => {
     const dir = slugPlan(root, "2026-09-02-run", { mode: "autonomous gate", attest: true, pointer: true })
     const first = evaluateGate(root, dir, env)
     expect(first).toContain("Phase 2: Build the adapter")
     expect(first).toContain("(1/3 complete, gate block 1/20)")
     expect(fs.readFileSync(path.join(dir, ".stop_blocks"), "utf8").trim()).toBe("1")
+    expect(fs.readFileSync(path.join(dir, ".gate_last_progress"), "utf8").trim()).toBe("1|1|2|0")
     expect(evaluateGate(root, dir, env)).toBeNull()
-    fs.writeFileSync(path.join(dir, "ledger-main.jsonl"), '{"tick":1}\n')
+    fs.appendFileSync(path.join(dir, "progress.md"), "- wrote the adapter\n")
     expect(evaluateGate(root, dir, env)).toContain("gate block 2/20")
-    fs.writeFileSync(path.join(dir, "ledger-main.jsonl"), '{"tick":1}\n{"tick":2}\n')
+    fs.appendFileSync(path.join(dir, "progress.md"), "- ran the tests\n")
     expect(evaluateGate(root, dir, { ...env, PWF_GATE_CAP: "2" })).toBeNull()
+  })
+
+  it("migrates the old ledger counter, then responds to solo and parallel progress", () => {
+    const dir = slugPlan(root, "2026-09-02-migrate", { mode: "autonomous gate" })
+    const counter = path.join(dir, ".stop_blocks")
+    const marker = path.join(dir, ".gate_last_progress")
+    fs.writeFileSync(counter, "4\n")
+    fs.writeFileSync(path.join(dir, ".gate_last_ledger"), "2\n")
+    fs.writeFileSync(path.join(dir, "ledger-one.jsonl"), "\n")
+    fs.writeFileSync(path.join(dir, "ledger-two.jsonl"), "{}")
+    fs.writeFileSync(path.join(dir, "ledger-empty.jsonl"), "")
+    expect(evaluateGate(root, dir, { ...env, PWF_GATE_CAP: "0" })).toBeNull()
+    expect(fs.existsSync(marker)).toBe(false)
+    expect(evaluateGate(root, dir, env)).toBeNull()
+    expect(fs.readFileSync(counter, "utf8")).toBe("4\n")
+    expect(fs.readFileSync(marker, "utf8")).toBe("1|1|2|2\n")
+    fs.appendFileSync(path.join(dir, "progress.md"), "- wrote the adapter\n")
+    expect(evaluateGate(root, dir, env)).toContain("gate block 5/20")
+    fs.appendFileSync(path.join(dir, "ledger-two.jsonl"), "\n{}")
+    expect(evaluateGate(root, dir, env)).toContain("gate block 6/20")
+    expect(evaluateGate(root, dir, env)).toBeNull()
+  })
+
+  it("allows the stop if a gate sidecar cannot be written", () => {
+    const dir = slugPlan(root, "2026-09-02-readonly", { mode: "autonomous gate" })
+    fs.mkdirSync(path.join(dir, ".stop_blocks"))
+    expect(evaluateGate(root, dir, env)).toBeNull()
+    expect(fs.statSync(path.join(dir, ".stop_blocks")).isDirectory()).toBe(true)
+  })
+
+  it("ignores linked progress inputs and avoids writes through linked sidecars", () => {
+    const dir = slugPlan(root, "2026-09-02-links", { mode: "autonomous gate" })
+    const outside = path.join(root, "outside.log")
+    const progress = path.join(dir, "progress.md")
+    const marker = path.join(dir, ".gate_last_progress")
+    fs.writeFileSync(outside, "99\n")
+    fs.unlinkSync(progress)
+    try {
+      fs.symlinkSync(outside, progress, "file")
+      fs.symlinkSync(outside, path.join(dir, "ledger-linked.jsonl"), "file")
+      fs.symlinkSync(outside, marker, "file")
+    } catch {
+      return // file symlinks require privileges on some Windows hosts
+    }
+    expect(evaluateGate(root, dir, env)).toBeNull()
+    expect(fs.readFileSync(outside, "utf8")).toBe("99\n")
+    fs.unlinkSync(marker)
+    expect(evaluateGate(root, dir, env)).toContain("gate block 1/20")
+    expect(fs.readFileSync(marker, "utf8")).toBe("1|1|0|0\n")
+    fs.appendFileSync(outside, "100\n")
+    expect(evaluateGate(root, dir, env)).toBeNull()
+  })
+
+  it("clears the current and legacy sidecars when reapplying gated mode", () => {
+    const dir = slugPlan(root, "2026-09-02-reset", { mode: "autonomous gate" })
+    expect(evaluateGate(root, dir, env)).toContain("gate block 1/20")
+    fs.writeFileSync(path.join(dir, ".gate_last_ledger"), "2\n")
+    applyV3Mode(root, dir, "gated")
+    expect(fs.readFileSync(path.join(dir, ".stop_blocks"), "utf8")).toBe("0\n")
+    for (const name of [".gate_last_complete", ".gate_last_progress", ".gate_last_ledger"]) {
+      expect(fs.existsSync(path.join(dir, name))).toBe(false)
+    }
+  })
+
+  it("restarts the block counter when a phase completes (#376)", () => {
+    const dir = slugPlan(root, "2026-09-02-restart", { mode: "autonomous gate", attest: true, pointer: true })
+    expect(evaluateGate(root, dir, env)).toContain("gate block 1/20")
+    fs.writeFileSync(path.join(dir, ".stop_blocks"), "20\n")
+    const nextPlan = [
+      "# Task Plan: Night run",
+      "",
+      "### Phase 1: Discovery",
+      "- **Status:** complete",
+      "",
+      "### Phase 2: Build the adapter",
+      "- **Status:** complete",
+      "",
+      "### Phase 3: Release",
+      "- **Status:** in_progress",
+      "",
+    ].join("\n")
+    fs.writeFileSync(path.join(dir, "task_plan.md"), nextPlan)
+    expect(evaluateGate(root, dir, env)).toContain("gate block 1/20")
+    expect(fs.readFileSync(path.join(dir, ".stop_blocks"), "utf8").trim()).toBe("1")
   })
 
   it("never holds legacy, autonomous, complete, heading-less or disabled plans", () => {
