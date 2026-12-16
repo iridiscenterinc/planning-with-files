@@ -45,7 +45,7 @@ hermes plugins enable planning-with-files
 ### 3. Verify
 
 ```bash
-hermes plugins list        # planning-with-files ... enabled ... 0.3.1
+hermes plugins list        # planning-with-files ... enabled ... 0.4.0
 hermes chat
 > /pwf Night run
 > /pwf-status
@@ -97,6 +97,31 @@ On an affected host, start project-scoped CLI sessions with the pin until the up
 - The model can call `planning_with_files_init`, `planning_with_files_select`, `planning_with_files_status` and `planning_with_files_check_complete` itself; the skill text tells it when.
 - Load the skill text with `/planning-with-files` or `skill_view("planning-with-files")` when you want the workflow instructions in context. With the plugin enabled the skill is also reachable as `planning-with-files:planning-with-files` through `skill_view`, even when the hub install was skipped.
 - Edit the plan after `/pwf --gated` or `/pwf --autonomous`? Re-attest it: `sh scripts/attest-plan.sh` from the canonical skill, or delete and re-create the plan with `/pwf`. An unattested v3 plan is refused at injection by design.
+
+### Track additional write tools
+
+By default, the plugin queues progress reminders for `write_file` and `patch`.
+To opt in to other writers, map their exact Hermes tool names to the parameter
+that holds the file path in the profile's `config.yaml`:
+
+```yaml
+plugins:
+  entries:
+    planning-with-files:
+      settings:
+        extra_write_tools:
+          mcp__example__save: destination
+```
+
+The example tool takes a `destination` string. The plugin skips calls with
+`dryRun` or `dry_run` set, errors reported by Hermes, and results with a
+top-level `error`, `isError`, `not_found`, `no_change` or `success: false`.
+It accepts plain text, including an editor diff or an append message. A tool
+that reports a failure only in prose can still trigger a reminder.
+
+The reminder goes to the current session's active plan. The extra tool
+cannot select a plan through this setting. The plugin leaves `progress.md`
+for the agent to update.
 
 ## Select a plan per conversation
 
