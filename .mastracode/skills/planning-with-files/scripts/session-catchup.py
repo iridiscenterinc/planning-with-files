@@ -14,6 +14,7 @@ Usage: python3 session-catchup.py [--no-history|--metadata|--replay] [project-pa
 import hashlib
 import json
 import re
+import stat
 import sys
 import os
 from pathlib import Path
@@ -147,28 +148,29 @@ def claude_session_cwd(session_file: Path) -> Optional[str]:
                     data = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(data, dict):
-                    cwd = data.get('cwd')
-                    if isinstance(cwd, str) and cwd:
-                        return cwd
+                if isinstance(data, dict) and 'cwd' in data:
+                    # An invalid first identity cannot be repaired by a later record.
+                    cwd = data['cwd']
+                    if not isinstance(cwd, str) or '\0' in cwd:
+                        return None
+                    return cwd if cwd.startswith('/') or Path(cwd).is_absolute() else None
     except OSError:
         return None
     return None
 
 
 def same_project_path(left: str, right: str) -> bool:
-    """Compare two absolute paths the way the host filesystem would."""
-    def canonical(value: str) -> str:
-        expanded = os.path.expanduser(value)
-        try:
-            return str(Path(expanded).resolve())
-        except (OSError, ValueError):
-            return os.path.abspath(expanded)
-
-    a, b = canonical(left), canonical(right)
-    if os.name == 'nt':
-        a, b = a.lower(), b.lower()
-    return a == b
+    """Match recorded cwd against the requested project without inferring a base."""
+    if not Path(left).is_absolute():
+        # Windows can compare two explicit POSIX paths literally. Never supply
+        # a missing drive from the caller's current directory.
+        return left.startswith('/') and left == right
+    try:
+        if os.name == 'nt' and right.startswith('/'):
+            right = normalize_project_path(right)  # Git Bash project argument
+        return Path(left).resolve() == Path(os.path.expanduser(right)).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def frame_untrusted_context(kind: str, text: str, limit: int = 65536) -> str:
@@ -218,27 +220,25 @@ def emit_metadata_report(runtime_name: str, unsynced_count: int) -> None:
     print(f"Runtime: {runtime_name}")
     print(f"Unsynced entries: {unsynced_count}")
     print("Transcript excerpts are excluded from metadata mode.")
-    print("Run session-catchup.py --replay to inspect bounded same-project excerpts.")
+    print("Viewing excerpts requires a separate explicit request from the user.")
 
 
 def parse_cli_args(argv: List[str]) -> Tuple[str, str]:
     """Return (mode, project_path), defaulting to zero host-history access."""
-    mode = 'no-history'
+    mode: Optional[str] = None
     project_path: Optional[str] = None
     for arg in argv[1:]:
-        if arg == '--no-history':
-            mode = 'no-history'
-        elif arg == '--metadata':
-            mode = 'metadata'
-        elif arg == '--replay':
-            mode = 'replay'
+        if arg in ('--no-history', '--metadata', '--replay'):
+            if mode is not None and mode != arg[2:]:
+                raise SystemExit("select only one history mode")
+            mode = arg[2:]
         elif arg.startswith('-'):
             raise SystemExit(f"unknown option: {arg}")
         elif project_path is None:
             project_path = arg
         else:
             raise SystemExit("only one project path may be provided")
-    return mode, project_path or os.getcwd()
+    return mode or 'no-history', project_path or os.getcwd()
 
 
 
@@ -256,7 +256,6 @@ def filter_sessions_by_cwd(sessions: List[Path], project_path: str) -> Tuple[Lis
     transcript disclosure and indirect prompt injection.
     Returns (sessions_to_use, notice).
     """
-    project_cmp = normalize_project_path(project_path)
     mine: List[Path] = []
     unknown: List[Path] = []
     foreign: List[str] = []
@@ -264,7 +263,7 @@ def filter_sessions_by_cwd(sessions: List[Path], project_path: str) -> Tuple[Lis
         cwd = claude_session_cwd(session)
         if cwd is None:
             unknown.append(session)
-        elif same_project_path(cwd, project_cmp):
+        elif same_project_path(cwd, project_path):
             mine.append(session)
         else:
             foreign.append(cwd)
@@ -281,7 +280,7 @@ def filter_sessions_by_cwd(sessions: List[Path], project_path: str) -> Tuple[Lis
         return [], (
             "[planning-with-files] Session catchup skipped: "
             f"{safe_project_label(sorted(set(foreign))[0])} and "
-            f"{safe_project_label(project_cmp)} share one "
+            f"{safe_project_label(normalize_project_path(project_path))} share one "
             "transcript-store directory, so no transcript here belongs to "
             "the requested project."
         )
@@ -296,7 +295,7 @@ def filter_sessions_by_cwd(sessions: List[Path], project_path: str) -> Tuple[Lis
 def parse_session_messages(session_file: Path) -> List[Dict]:
     """Parse all messages from a session file, preserving order."""
     messages = []
-    with open(session_file, 'r') as f:
+    with open(session_file, 'r', encoding='utf-8', errors='replace') as f:
         for line_num, line in enumerate(f):
             try:
                 data = json.loads(line)
@@ -397,6 +396,48 @@ def extract_messages_after(messages: List[Dict], after_line: int) -> List[Dict]:
     return result
 
 
+def configure_utf8_stdio() -> None:
+    """Keep replay text intact when the host defaults to a legacy code page."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8', errors='replace')
+            except (OSError, ValueError):
+                # Replaced/captured streams may not permit reconfiguration.
+                # The hook remains advisory, so retain the existing stream.
+                pass
+
+
+def has_project_plan(project_path: str) -> bool:
+    """Check for a real root file or a direct named plan before reading history."""
+    def plain(path, kind):
+        try:
+            info = path.lstat()
+        except (OSError, ValueError):
+            return False
+        return kind(info.st_mode) and not (
+            getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        )
+
+    project = Path(project_path)
+    if any(plain(project / name, stat.S_ISREG) for name in PLANNING_FILES):
+        return True
+    plans = project / '.planning'
+    if not plain(plans, stat.S_ISDIR):
+        return False
+    try:
+        # Match resolve-plan-dir.sh's slug_is_valid and skip linked directories.
+        return any(
+            re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._-]*', entry.name)
+            and plain(entry, stat.S_ISDIR)
+            and plain(entry / 'task_plan.md', stat.S_ISREG)
+            for entry in plans.iterdir()
+        )
+    except OSError:
+        return False
+
+
 def main():
     mode, project_path = parse_cli_args(sys.argv)
 
@@ -406,11 +447,8 @@ def main():
     if mode == 'no-history':
         return
 
-    # Check if planning files exist (indicates active task)
-    has_planning_files = any(
-        Path(project_path, f).exists() for f in PLANNING_FILES
-    )
-    if not has_planning_files:
+    configure_utf8_stdio()
+    if not has_project_plan(project_path):
         # No planning files in this project; skip catchup to avoid noise.
         return
 
@@ -475,12 +513,6 @@ def main():
                 print(frame_untrusted_context('transcript', f"CLAUDE: {msg['content'][:300]}"))
             if msg.get('tools'):
                 print(frame_untrusted_context('transcript', f"  Tools: {', '.join(msg['tools'][:4])}"))
-
-    print("\n--- RECOMMENDED ---")
-    print("1. Run: git diff --stat")
-    print("2. Read: task_plan.md, progress.md, findings.md")
-    print("3. Update planning files based on above context")
-    print("4. Continue with task")
 
 
 if __name__ == '__main__':

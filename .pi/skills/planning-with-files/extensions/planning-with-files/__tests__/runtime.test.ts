@@ -1,15 +1,19 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:fs", async (importOriginal) => {
+	const fs = await importOriginal<typeof import("node:fs")>();
+	return { ...fs, openSync: vi.fn(fs.openSync), readFileSync: vi.fn(fs.readFileSync) };
+});
 
 vi.mock(
 	"@earendil-works/pi-coding-agent",
 	() => ({
 		isToolCallEventType: (type: string, event: { toolName: string }) => event.toolName === type,
 	}),
-	{ virtual: true },
 );
 
 import planningWithFilesExtension from "../runtime.ts";
@@ -185,10 +189,12 @@ beforeEach(() => {
 	originalEnv = { ...process.env };
 	process.env.PWF_MODE = "parity";
 	delete process.env.PLAN_ID;
+	delete process.env.PWF_PLAN_ROOT;
 	delete process.env.PWF_PRETOOL;
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	process.env = originalEnv;
 	vi.restoreAllMocks();
 
@@ -217,10 +223,22 @@ describe("Pi extension runtime handlers", () => {
 		]);
 	});
 
-	it("registers plan-execute command for explicit hook activation", () => {
+	it("registers all five planning commands", () => {
 		const pi = loadExtension();
 
-		expect(Array.from(pi.commands.keys()).sort()).toContain("plan-execute");
+		expect(Array.from(pi.commands.keys()).sort()).toEqual([
+			"plan-attest", "plan-execute", "plan-goal", "plan-loop", "plan-status",
+		]);
+	});
+
+	it("does not grant approval on a mistyped reset and updates the status bar on approval", async () => {
+		const pi = loadExtension();
+		const ctx = createContext(makeWorkspace());
+		await runCommand(pi, "plan-execute", "resett", ctx);
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("/plan-execute"), "warning");
+		expect(await emit(pi, "before_agent_start", {}, ctx)).toBeUndefined();
+		await approvePlan(pi, ctx);
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith("planning-with-files", "1/2 phases complete");
 	});
 
 	it("session_start initializes visible plan state for an attached plan directory", async () => {
@@ -348,7 +366,7 @@ describe("Pi extension runtime handlers", () => {
 		await emit(pi, "agent_end", agentEndEvent("stop"), ctx);
 
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
-			"[planning-with-files] Multiple plans are available while session isolation is armed. Set PLAN_ID=<slug> for this session; nothing injected.",
+			"[planning-with-files] Multiple plans are available. Set PLAN_ID=<slug> for this session; nothing injected.",
 			"warning",
 		);
 		expect(first.message.content).toContain("Set PLAN_ID=<slug>");
@@ -533,7 +551,7 @@ describe("Pi extension runtime handlers", () => {
 		expect(pi.sendUserMessage).not.toHaveBeenCalled();
 	});
 
-	it("resolveNewestPlanDir ranks by task_plan.md file mtime, not directory mtime", async () => {
+	it("does not claim completion based on file or directory mtime when two tasks exist", async () => {
 		const cwd = makeWorkspace(incompletePlan()); // creates .planning/demo (incomplete)
 		const donePlanDir = join(cwd, ".planning", "done");
 		mkdirSync(donePlanDir, { recursive: true });
@@ -551,14 +569,233 @@ describe("Pi extension runtime handlers", () => {
 		const ctx = createContext(cwd);
 		await emit(pi, "agent_end", {}, ctx);
 
+		expect(ctx.ui.notify).not.toHaveBeenCalled();
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+		process.env.PLAN_ID = "done";
+		await emit(pi, "agent_end", {}, ctx);
 		expect(ctx.ui.notify).toHaveBeenCalledWith(
 			"[planning-with-files] ALL PHASES COMPLETE (2/2).",
 			"info",
 		);
 	});
+
+	it("blocks ambiguous plans on commands and hooks even without session isolation", async () => {
+		const cwd = makeWorkspace();
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		await approvePlan(pi, ctx);
+		mkdirSync(join(cwd, ".planning", "other"));
+		writeFileSync(join(cwd, ".planning", "other", "task_plan.md"), "# Wrong plan");
+		writeFileSync(join(cwd, ".planning", ".active_plan"), "demo");
+		for (const command of ["plan-status", "plan-execute", "plan-attest", "plan-loop", "plan-goal"]) {
+			await runCommand(pi, command, command === "plan-goal" ? "private" : "", ctx);
+			expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("Set PLAN_ID=<slug>"), "warning");
+		}
+		const start = await emit(pi, "before_agent_start", {}, ctx);
+		expect(start.message.content).toContain("Set PLAN_ID=<slug>");
+		await readTool(pi, ctx);
+		await emit(pi, "agent_end", {}, ctx);
+		expect(pi.sendMessage).not.toHaveBeenCalled();
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+	});
+
+	it("checks session attachment and approval at the pinned root for commands and hooks", async () => {
+		const cwd = makeWorkspace("# Wrong project");
+		const target = makeWorkspace("# Pinned project");
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		await approvePlan(pi, ctx);
+		process.env.PWF_PLAN_ROOT = target;
+		const sessions = join(target, ".planning", "sessions");
+		mkdirSync(sessions);
+		await runCommand(pi, "plan-status", "", ctx);
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("not attached"), "warning");
+		await approvePlan(pi, ctx);
+		writeFileSync(join(sessions, "session-1.attached"), "");
+		expect(await emit(pi, "before_agent_start", {}, ctx)).toBeUndefined();
+		await approvePlan(pi, ctx);
+		const start = await emit(pi, "before_agent_start", {}, ctx);
+		expect(start.message.content).toContain("# Pinned project");
+		expect(start.message.content).not.toContain("# Wrong project");
+		process.env.PWF_PLAN_ROOT = "relative";
+		await runCommand(pi, "plan-status", "", ctx);
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("PWF_PLAN_ROOT"), "warning");
+		await readTool(pi, ctx);
+		expect(pi.sendMessage).not.toHaveBeenCalled();
+	});
+
+	it.each(["task_plan.md", "progress.md"])("never opens a linked %s even for passive review", async (file) => {
+		const cwd = makeWorkspace();
+		const ctx = createContext(cwd);
+		const pi = loadExtension();
+		const path = join(cwd, ".planning", "demo", file);
+		const outside = join(makeWorkspace(), "canary");
+		writeFileSync(outside, "OUTSIDE CANARY");
+		rmSync(path);
+		linkSync(outside, path);
+		vi.mocked(openSync).mockClear();
+		vi.mocked(readFileSync).mockClear();
+		await emit(pi, "session_start", { reason: "resume" }, ctx);
+		const start = await emit(pi, "before_agent_start", {}, ctx);
+		expect(start.message.content).toContain("Cannot safely read");
+		expect(vi.mocked(openSync).mock.calls.some(([name]) => name === path)).toBe(false);
+		expect(vi.mocked(readFileSync).mock.calls.some(([name]) => name === path)).toBe(false);
+	});
+
+	it.each(["0s", "-1m", "1.5h", "25d", "2147484s", "1w", "10ms", "9".repeat(315) + "d"])(
+		"rejects invalid interval case %# without scheduling a fallback or replacing a running loop",
+		async (interval) => {
+			vi.useFakeTimers();
+			const ctx = createContext(makeWorkspace());
+			const pi = loadExtension();
+			await approvePlan(pi, ctx);
+			await runCommand(pi, "plan-loop", interval, ctx);
+			expect(vi.getTimerCount()).toBe(0);
+			expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("interval"), "warning");
+			await runCommand(pi, "plan-loop", "1s Original", ctx);
+			await runCommand(pi, "plan-loop", interval + " Replacement", ctx);
+			vi.advanceTimersByTime(1000);
+			expect(pi.sendUserMessage).toHaveBeenCalledExactlyOnceWith("Original", { deliverAs: "followUp" });
+		},
+	);
+
+	it("keeps valid long intervals, prompt-only defaults and the stop command", async () => {
+		vi.useFakeTimers();
+		const ctx = createContext(makeWorkspace());
+		const pi = loadExtension();
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "2147483s Check again", ctx);
+		vi.advanceTimersByTime(2_147_482_999);
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1);
+		expect(pi.sendUserMessage).toHaveBeenCalledWith("Check again", { deliverAs: "followUp" });
+		await runCommand(pi, "plan-loop", "Check my progress", ctx);
+		vi.advanceTimersByTime(599_999);
+		expect(pi.sendUserMessage).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect(pi.sendUserMessage).toHaveBeenLastCalledWith("Check my progress", { deliverAs: "followUp" });
+		await runCommand(pi, "plan-loop", "stop", ctx);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("directs a default tick to the selected task and leaves idle files alone", async () => {
+		vi.useFakeTimers();
+		const ctx = createContext(makeWorkspace());
+		const pi = loadExtension();
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "", ctx);
+		vi.advanceTimersByTime(600_000);
+		const prompt = pi.sendUserMessage.mock.calls[0][0];
+		expect(prompt).toContain(".planning/demo/task_plan.md");
+		expect(prompt).toContain(".planning/demo/progress.md");
+		expect(prompt).toContain("installed planning-with-files");
+		expect(prompt).toContain("Leave files unchanged on an idle tick");
+		expect(prompt).not.toContain(ctx.cwd);
+	});
+
+	it("requires explicit approval and a fresh loop after resuming the session", async () => {
+		vi.useFakeTimers();
+		const ctx = createContext(makeWorkspace());
+		const pi = loadExtension();
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "1s Old", ctx);
+		await emit(pi, "session_start", { reason: "resume" }, ctx);
+		await runCommand(pi, "plan-loop", "1s Premature", ctx);
+		expect(vi.getTimerCount()).toBe(0);
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "25d Invalid", ctx);
+		expect(vi.getTimerCount()).toBe(0);
+		await runCommand(pi, "plan-loop", "1s New", ctx);
+		vi.advanceTimersByTime(1000);
+		expect(pi.sendUserMessage).toHaveBeenCalledExactlyOnceWith("New", { deliverAs: "followUp" });
+	});
+
+	it("does not reuse loop prompts or goals after a task switch", async () => {
+		vi.useFakeTimers();
+		const cwd = makeWorkspace();
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-goal", "Only demo", ctx);
+		await runCommand(pi, "plan-loop", "1s Tick demo", ctx);
+		vi.advanceTimersByTime(1000);
+		expect(pi.sendUserMessage).toHaveBeenCalledWith("Tick demo", { deliverAs: "followUp" });
+		mkdirSync(join(cwd, ".planning", "other"));
+		writeFileSync(join(cwd, ".planning", "other", "task_plan.md"), incompletePlan());
+		process.env.PLAN_ID = "other";
+		await approvePlan(pi, ctx);
+		vi.advanceTimersByTime(1000);
+		expect(pi.sendUserMessage).toHaveBeenCalledTimes(1);
+		expect(vi.getTimerCount()).toBe(0);
+		await emit(pi, "agent_end", {}, ctx);
+		expect(pi.sendUserMessage).toHaveBeenCalledTimes(2);
+		expect(pi.sendUserMessage.mock.calls[1][0]).not.toContain("Only demo");
+	});
+
+	it("does not start a timer without a plan, or resume a loop after approval is cleared", async () => {
+		vi.useFakeTimers();
+		const ctx = createContext(makeWorkspace());
+		const pi = loadExtension();
+		process.env.PLAN_ID = "missing";
+		await runCommand(pi, "plan-loop", "1s", ctx);
+		expect(vi.getTimerCount()).toBe(0);
+		delete process.env.PLAN_ID;
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "1s", ctx);
+		await runCommand(pi, "plan-execute", "reset", ctx);
+		vi.advanceTimersByTime(1000);
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("does not display linked attestation contents or redirect an attestation to a different plan", async () => {
+		const cwd = makeWorkspace();
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		const other = join(cwd, ".planning", "other");
+		mkdirSync(other);
+		writeFileSync(join(other, "task_plan.md"), "# Wrong task");
+		process.env.PLAN_ID = "demo";
+		await runCommand(pi, "plan-attest", "--target other", ctx);
+		expect(existsSync(join(other, ".attestation"))).toBe(false);
+		writeFileSync(join(cwd, "external"), "OUTSIDE CANARY");
+		linkSync(join(cwd, "external"), join(cwd, ".planning", "demo", ".attestation"));
+		await runCommand(pi, "plan-attest", "--show", ctx);
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("PLAN TAMPERED"), "error");
+		expect(JSON.stringify(ctx.ui.notify.mock.calls)).not.toContain("OUTSIDE CANARY");
+	});
+
+	it("stops a scheduled tick and suppresses automatic continuation on an attestation mismatch", async () => {
+		vi.useFakeTimers();
+		const cwd = makeWorkspace();
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		attestPlan(cwd, incompletePlan());
+		await approvePlan(pi, ctx);
+		await runCommand(pi, "plan-loop", "1s Tick", ctx);
+		writeFileSync(join(cwd, ".planning", "demo", "task_plan.md"), incompletePlan() + "unapproved");
+		vi.advanceTimersByTime(1000);
+		expect(vi.getTimerCount()).toBe(0);
+		await emit(pi, "agent_end", {}, ctx);
+		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+		expect(ctx.ui.notify).toHaveBeenLastCalledWith(expect.stringContaining("PLAN TAMPERED"), "warning");
+	});
 });
 
 describe("Pi parity visible-view delivery", () => {
+	it("warns when the progress preview omits a failed check", async () => {
+		const cwd = makeWorkspace();
+		writeFileSync(join(cwd, ".planning", "demo", "progress.md"), "V8 FAILED\n" + "detail\n".repeat(20) + "V7 passed\n");
+		const pi = loadExtension();
+		const ctx = createContext(cwd);
+		await approvePlan(pi, ctx);
+		const result = await emit(pi, "before_agent_start", {}, ctx);
+		expect(result.message.content).toContain("V7 passed");
+		expect(result.message.content).not.toContain("V8 FAILED");
+		expect(result.message.content).toContain("Preview may omit failures");
+		expect(result.message.content).toContain("verify current results before claiming success");
+	});
+
 	it("refreshes visible edits once even without a leaf transition, then confirms delivery", async () => {
 		const cwd = makeWorkspace();
 		const pi = loadExtension();

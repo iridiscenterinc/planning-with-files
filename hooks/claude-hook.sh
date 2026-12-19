@@ -17,7 +17,6 @@ SCRIPTS_DIR="${PLUGIN_ROOT}/scripts"
 INJECT_PLAN="${SCRIPTS_DIR}/inject-plan.sh"
 GATE_STOP="${SCRIPTS_DIR}/gate-stop.sh"
 RESOLVE_PLAN_DIR="${SCRIPTS_DIR}/resolve-plan-dir.sh"
-SESSION_CATCHUP="${SCRIPTS_DIR}/session-catchup.py"
 FAST_PATH="${SCRIPTS_DIR}/inject-plan.py"
 
 # --- One interpreter instead of one fork per tool (v3.17.0). ---
@@ -137,8 +136,8 @@ case "$EVENT" in
             # sys.path and a repository's own secrets.py or hashlib.py cannot
             # be imported by a hook. -B: never write bytecode into the
             # plugin cache. PWF_SHELL_PWD hands the twin this shell's own
-            # $PWD spelling so both routes derive the same turn-marker and
-            # progress-guard slots; MSYS2_ENV_CONV_EXCL keeps Git Bash from
+            # $PWD spelling for POSIX cache keys. Windows instead uses the
+            # canonical native path. MSYS2_ENV_CONV_EXCL keeps Git Bash from
             # rewriting it into a Windows path on the way.
             #
             # The twin's stdout is deliberately not captured: $(...) costs
@@ -217,18 +216,23 @@ active_plan_dir() {
             return 0
         fi
     fi
-    if [ -n "$_resolved" ] && [ -f "${_resolved}/task_plan.md" ]; then
-        printf '%s\n' "$_resolved"
+    if [ -n "$_resolved" ]; then
+        # A selected directory may be between saves. It still owns the turn.
+        [ -f "${_resolved}/task_plan.md" ] && printf '%s\n' "$_resolved"
         return 0
     fi
-    # Explicit selectors are bindings, not hints (issue #237). The shared
-    # resolver emits nothing when it rejected one, and the legacy-root fallback
-    # below would answer for a plan the operator never named. v3.15.0 closed
-    # this on the script and Codex routes; the plugin dispatcher reads the same
-    # resolver and needed the same guard.
-    if [ -n "${PLAN_ID:-}" ] || [ -n "${PWF_PLAN_ROOT:-}" ]; then
+    # A rejected task ID cannot fall back to a root plan (#237). The resolver
+    # also emits nothing for a valid pinned project with only a legacy plan.
+    # Reuse injector preflight to distinguish the two without reading the cwd.
+    [ -z "${PLAN_ID:-}" ] || return 0
+    if [ -n "${PWF_PLAN_ROOT:-}" ]; then
+        _eligible=$(sh "$INJECT_PLAN" --context=preflight 2>/dev/null) || return 0
+        if [ "$_eligible" = "PWF_PLAN_ELIGIBLE_V1" ] && [ -f "$PWF_PLAN_ROOT/task_plan.md" ]; then
+            printf '%s\n' "$PWF_PLAN_ROOT"
+        fi
         return 0
     fi
+    if [ -L .planning/.active_plan ] || [ -d .planning/.active_plan ]; then return 0; fi
     if [ -f task_plan.md ]; then
         printf '%s\n' "."
     fi
@@ -241,42 +245,20 @@ active_plan_dir() {
 # SessionStart fire exactly once per turn, so they clear the marker and the
 # first PostToolUse of the turn sets it.
 #
-# The marker lives in the user's private cache, never in the plan directory:
-# that directory is shared project state and a per-session throttle file does
-# not belong in a repo. Cache root and key derivation are deliberately the same
-# shape inject-plan.sh already uses for its SHA and progress-guard slots, so
-# the marker inherits the same cwd-invariance (#212). If no cache root can be
-# created the throttle is skipped rather than the nudge suppressed, which keeps
-# a broken cache from silently removing the reminder.
-turn_marker_path() {
-    _tm_plan="$1"
-    if [ -n "${XDG_CACHE_HOME:-}" ]; then
-        _tm_root="${XDG_CACHE_HOME}/pwf-turn"
-    elif [ -n "${HOME:-}" ]; then
-        _tm_root="${HOME}/.cache/pwf-turn"
-    else
-        _tm_root="${TMPDIR:-/tmp}/pwf-turn"
-    fi
-    mkdir -p "$_tm_root" 2>/dev/null || return 1
-    case "$_tm_plan" in
-        /*|[A-Za-z]:*|\\\\*) _tm_key_src="$_tm_plan" ;;
-        *) _tm_key_src="${PWD}/${_tm_plan}" ;;
-    esac
-    # Two sessions sharing one plan must not silence each other's first nudge,
-    # so the host's session id joins the key whenever it names one.
-    _tm_key_src="${_tm_key_src}|${PWF_SESSION_ID:-}"
-    _tm_key=$(printf '%s' "$_tm_key_src" \
-        | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } \
-        | awk '{print $1}' | cut -c1-16)
-    [ -n "$_tm_key" ] || return 1
-    printf '%s/%s\n' "$_tm_root" "$_tm_key"
+# Match the standalone validation decision before touching a marker. Only the
+# isolated injector may mutate the private cache. Missing Python disables
+# throttling, so an admitted reminder is still delivered.
+turn_marker() {
+    [ -f "$FAST_PATH" ] && find_python || return 0
+    PWF_SHELL_PWD="$PWD" "$FOUND_PYTHON" -I -B "$FAST_PATH" --turn-marker "$1" "$2" 2>/dev/null || :
 }
 
 clear_turn_marker() {
+    _decision=$(sh "$INJECT_PLAN" --context=validate 2>/dev/null) || return 0
+    [ "$_decision" = "PWF_PLAN_ACCEPTED_V1" ] || return 0
     _ct_plan=$(active_plan_dir) || return 0
     [ -n "$_ct_plan" ] || return 0
-    _ct_marker=$(turn_marker_path "$_ct_plan") || return 0
-    rm -f -- "$_ct_marker" 2>/dev/null || :
+    turn_marker clear "$_ct_plan" >/dev/null
 }
 
 # The nudge is addressed to Claude, so it goes into the model's context as
@@ -287,14 +269,11 @@ clear_turn_marker() {
 # for its event; this path had simply never been moved over.
 emit_post_tool_nudge() {
     [ -f "$RESOLVE_PLAN_DIR" ] || exit 0
+    _decision=$(sh "$INJECT_PLAN" --context=validate 2>/dev/null) || exit 0
+    [ "$_decision" = "PWF_PLAN_ACCEPTED_V1" ] || exit 0
     _plan_dir=$(active_plan_dir) || exit 0
     [ -n "$_plan_dir" ] && [ -f "${_plan_dir}/task_plan.md" ] || exit 0
-
-    _marker=$(turn_marker_path "$_plan_dir") || _marker=""
-    if [ -n "$_marker" ]; then
-        [ -e "$_marker" ] && exit 0
-        : > "$_marker" 2>/dev/null || :
-    fi
+    [ "$(turn_marker claim "$_plan_dir")" = seen ] && exit 0
 
     _nudge="[planning-with-files] Update progress.md with what you just did. Check off verified items in task_plan.md before marking the phase complete."
     _encoded=$(printf '%s' "$_nudge" | json_string)
@@ -307,22 +286,8 @@ emit_session_start() {
     _plan_dir=$(active_plan_dir) || exit 0
     [ -n "$_plan_dir" ] && [ -f "${_plan_dir}/task_plan.md" ] || exit 0
 
-    _catchup=""
-    # Prefer `python` on Windows because the WindowsApps `python3` alias can be
-    # discoverable yet non-functional. Unix hosts fall through to python3.
-    _python=$(command -v python 2>/dev/null || command -v python3 2>/dev/null || true)
-    if [ -n "$_python" ] && [ -f "$SESSION_CATCHUP" ]; then
-        _catchup=$("$_python" "$SESSION_CATCHUP" --no-history "$PWD" 2>/dev/null) || _catchup=""
-    fi
-    _context=$(sh "$INJECT_PLAN" --context=userprompt 2>/dev/null) || exit 0
-    if [ -n "$_catchup" ] && [ -n "$_context" ]; then
-        _output="${_catchup}
-${_context}"
-    elif [ -n "$_catchup" ]; then
-        _output="$_catchup"
-    else
-        _output="$_context"
-    fi
+    # Session history is opt-in. The normal turn preview is file-only.
+    _output=$(sh "$INJECT_PLAN" --context=userprompt 2>/dev/null) || exit 0
     [ -n "$_output" ] || exit 0
     _encoded=$(printf '%s' "$_output" | json_string)
     printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$_encoded"
@@ -359,9 +324,11 @@ case "$EVENT" in
         emit_post_tool_nudge
         ;;
     pre-compact)
+        # Claude uses plain stdout as summary instructions and discards
+        # systemMessage for this event. Keep failed or empty injections silent.
         [ -f "$INJECT_PLAN" ] || exit 0
         _output=$(sh "$INJECT_PLAN" --context=precompact 2>/dev/null) || exit 0
-        emit_system_message "$_output"
+        [ -n "$_output" ] && printf '%s\n' "$_output"
         ;;
     stop)
         # Do not read stdin here. gate-stop must receive Claude's original Stop

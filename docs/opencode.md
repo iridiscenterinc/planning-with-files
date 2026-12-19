@@ -52,13 +52,14 @@ OpenCode 1 uses the singular `plugin` key:
 }
 ```
 
-OpenCode installs npm plugins on its next start. The v3.31.0 GitHub release includes plugin 1.3.0 source with the request-tail cache fix and the session selector. Build from source using the contributor instructions below to use those changes. The npm install examples use published version 1.2.3.
+OpenCode installs npm plugins on its next start. Both examples pin version 1.2.3. That version has no `pwf_select` tool and adds the OpenCode 2 planning frame to the system instructions. For per-session plan selection and a frame after the conversation history, [build the plugin from source](#from-source-contributors). These changes are in the 1.3.0 source.
 
 ### 3. The commands (optional)
 
 Copy the two command files from the repository into `~/.config/opencode/commands/` (global) or `.opencode/commands/` (project):
 
 ```bash
+mkdir -p ~/.config/opencode/commands
 curl -fsSL https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/.opencode/commands/pwf.md -o ~/.config/opencode/commands/pwf.md
 curl -fsSL https://raw.githubusercontent.com/OthmanAdi/planning-with-files/master/.opencode/commands/pwf-status.md -o ~/.config/opencode/commands/pwf-status.md
 ```
@@ -67,13 +68,13 @@ curl -fsSL https://raw.githubusercontent.com/OthmanAdi/planning-with-files/maste
 
 ### 4. Verify
 
-Start OpenCode in a project and ask: "Call pwf_status." With no plan it answers that none exists. Ask it to call `pwf_init` with a name, then send another message to use the plan. On v1, `opencode serve` users can also check `GET /experimental/tool/ids` for `pwf_init`, `pwf_status`, `pwf_check` and `GET /command` for `pwf`.
+Start OpenCode in a project and ask it to call `pwf_status`. With no plan it answers that none exists. For a new task, ask it to call `pwf_init` with a name. If the plugin exposes `pwf_select`, use the returned named ID to select the new plan. Check that `pwf_status.plan_dir` matches the created directory before editing. On v1, `opencode serve` users can also check `GET /experimental/tool/ids` for `pwf_init`, `pwf_status`, `pwf_check` and `GET /command` for `pwf`.
 
 ## What the plugin does
 
-OpenCode 2 appends a request-only user message with the planning frame after the conversation history on each model request. The frame includes the first 50 lines of the plan and the last 20 of progress. Editing either file, invalidating the attestation or restoring it changes only this trailing message. Earlier versions appended the frame to the system instructions, where a change could invalidate the cached conversation that followed. `tool.hook("execute.after")` adds write reminders while preserving structured output and attachments. `session.hook("compaction")` carries the plan pointer and hash into the summary request. The completion gate listens for `session.status` events whose status is `idle`, and the planning tools are registered through `tool.transform`. Registrations and the event subscription are disposed when the plugin unloads.
+The source build for OpenCode 2 appends a request-only user message with the planning frame after the conversation history on each model request. The frame includes the first 50 lines of the plan and the last 20 of progress. Editing either file, invalidating the attestation or restoring it changes only this trailing message. `tool.hook("execute.after")` adds write reminders while preserving structured output and attachments. `session.hook("compaction")` carries the plan pointer and hash into the summary request. The completion gate listens for `session.status` events whose status is `idle`, and the planning tools are registered through `tool.transform`. Registrations and the event subscription are disposed when the plugin unloads.
 
-The v1 entry retains these hooks:
+The source build for OpenCode 1 retains these hooks.
 
 | Hook | Behavior |
 |---|---|
@@ -100,14 +101,28 @@ Each block increments the counter and records the plan's progress fingerprint, s
 
 ## Switching plans
 
+With the 1.2.3 configuration above, launch OpenCode with `PLAN_ID` set to the exact printed ID for the task. Restart it with a different ID to switch plans. Check `pwf_status.plan_dir` before editing.
+
+The following instructions use the source build with `pwf_select` and the `binding` fields.
+
 Ask OpenCode to list the active plans with `pwf_select({})`, then use a returned ID, for example `pwf_select({"plan_id":"2026-12-09-api"})`. Call the tool again with another ID to switch. Use `.` for a plan in the project root and an empty string to clear the selection.
 
 The selection belongs to the OpenCode session and takes precedence over `PLAN_ID`. Other sessions can choose their own plan. Resuming the same session restores its choice. The plugin stores the project path and selected plan ID in a per-session JSON file under `$XDG_STATE_HOME/opencode/planning-with-files/sessions/`. When `XDG_STATE_HOME` is unset, it uses `~/.local/state/` as the base directory. The plugin checks the selected plan again before using it. If you archive or remove it, select another plan or clear the choice. Context injection, status, completion checks, write reminders and compaction follow the same selection.
 
+### Keeping helpers on the same task
+
+After selecting, clearing, resuming or starting a new session, call `pwf_status`. The `binding` field identifies the effective `selector` and its `source` (`pwf_select`, `PLAN_ID` or `automatic`). Clearing removes the session choice. An existing environment pin can immediately become active again. If the selection is unavailable, resolve the warning before using any plan. A failed session lookup withholds context until the host can identify the project.
+
+Shell helpers cannot see a session's saved choice. Suppose OpenCode starts with `PLAN_ID=api` and you select `docs` in that session. OpenCode reads `.planning/docs/`. An ordinary shell resolver still sees `api`. Read all three planning files in `pwf_status.plan_dir`. Give helpers the absolute path where supported. For a named plan, run the resolver from the same project with `PLAN_ID=docs` scoped to that call. Confirm the directory matches before continuing. For the project root, use an explicit path. The selector `.` has meaning only to `pwf_select`. A named plan called `root` lives under `.planning/root/`.
+
+`pwf_init` creates files and returns a `selector` for use with `pwf_select`. Creating a plan does not override an existing session choice. If you initialize a different plan, select it deliberately and recheck the directory. A required missing digest or an attestation mismatch blocks the compaction handoff and completion check. A successful `pwf_check` describes recorded phases. Verify each promised result against the current files before reporting success.
+
+When using [local verification](../skills/planning-with-files/verification.md), pass the absolute `pwf_status.plan_dir` value as `--expect-dir` before the helper subcommand. Align `PLAN_ID` for the invocation. Stop if the directories differ. For a selected root with competing named tasks, use a separate workspace or review the deliverable manually.
+
 ## Working with modes
 
 - `/pwf Night run` creates `.planning/YYYY-MM-DD-night-run/` and points `.planning/.active_plan` at it.
-- `/pwf --gated Night run` also writes the v3 markers and the attestation. Editing the plan afterwards requires a re-attest (`sh scripts/attest-plan.sh` from the canonical skill, or recreate the plan); an unattested v3 plan is refused at injection by design.
+- `/pwf --gated Night run` also writes the v3 markers and the attestation. After reviewing and approving an intentional plan edit, confirm your shell resolves the same task as `pwf_status.plan_dir`. From the project root, run `sh "$HOME/.agents/skills/planning-with-files/scripts/attest-plan.sh"` for the global skill above. Injection is blocked until the digest matches.
 - Parallel sessions: `PLAN_ID=<slug>` pins a terminal to one plan; `PWF_PLAN_ROOT=<absolute path>` pins a session whose directory is a shared parent.
 
 ## From source (contributors)
@@ -184,7 +199,7 @@ The native plugin works alongside either of them: it reads the planning files, n
 
 ### Timing of plan updates
 
-OpenCode 1 appends a synthetic part when the user sends a message. OpenCode 2 rebuilds the request-tail frame on each model request, including the next request after a tool call.
+OpenCode 1 appends a synthetic part when the user sends a message. The OpenCode 2 source build rebuilds the trailing frame on each model request, including the next request after a tool call.
 
 ### The gate is a follow-up, not a refusal
 
@@ -199,10 +214,11 @@ Automatic recovery reads project planning files only and does not open OpenCode'
 
 Run `session-catchup.py --metadata <project>` to open OpenCode's SQLite database read-only, read same-project local session records, and emit aggregate counts only without transcript bytes. Run `session-catchup.py --replay <project>` only for a deliberate bounded nonce-framed replay. If the query fails, read `task_plan.md`, `progress.md`, and `findings.md` directly. The catchup path contains no network request or upload operation. The script ships in the skill directory the installer created (`~/.agents/skills/planning-with-files/scripts/session-catchup.py` after `-g`).
 
-## Verification
+## Verify the source build
+
+After installing dependencies, run the plugin tests from a repository checkout. For an installed plugin, use the [in-session check](#4-verify) above.
 
 ```bash
-ls -la ~/.agents/skills/planning-with-files/SKILL.md
 cd .opencode/packages/opencode-planning-with-files && npm test
 ```
 

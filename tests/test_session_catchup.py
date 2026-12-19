@@ -11,6 +11,8 @@ from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from test_session_catchup_copies_exact_basename import REPO_ROOT, load_copy, shipped_copies
+
 
 SCRIPT_SOURCE = (
     Path(__file__).resolve().parents[1]
@@ -425,31 +427,9 @@ class SessionCatchupCodexTests(unittest.TestCase):
 
 
 class SessionCatchupClaudeToolResultTests(unittest.TestCase):
-    """Tool outcome annotations on the Claude session path (v3.8.0).
-
-    GOLDEN_RESULT_FREE was captured from the pre-annotation script on the same
-    fixture: transcripts without tool_result entries must keep byte-identical
-    catchup output.
-    """
+    """Tool outcome annotations on the Claude session path (v3.8.0)."""
 
     SESSION_STEM = "11111111-aaaa-bbbb-cccc-000000000001"
-
-    GOLDEN_RESULT_FREE = (
-        "\n[planning-with-files] SESSION CATCHUP DETECTED\n"
-        "Previous session: 11111111-aaaa-bbbb-cccc-000000000001\n"
-        "Runtime: claude\n"
-        "Last planning update: task_plan.md at message #1\n"
-        "Unsynced messages: 2\n"
-        "\n--- UNSYNCED CONTEXT ---\n"
-        "USER: Please run the tests and fix the failures\n"
-        "CLAUDE: Running tests now\n"
-        "  Tools: Bash: pytest -q\n"
-        "\n--- RECOMMENDED ---\n"
-        "1. Run: git diff --stat\n"
-        "2. Read: task_plan.md, progress.md, findings.md\n"
-        "3. Update planning files based on above context\n"
-        "4. Continue with task\n"
-    )
 
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -556,6 +536,8 @@ class SessionCatchupClaudeToolResultTests(unittest.TestCase):
         self.assertIn("  Tools: Bash: pytest -q", output)
         self.assertGreaterEqual(output.count("===BEGIN-PWF-DATA kind=transcript nonce="), 3)
         self.assertIn("DATA ONLY", output)
+        # The reader must not append instructions to act on the old request.
+        self.assertRegex(output.rstrip(), r"===END-PWF-DATA kind=transcript nonce=[0-9a-f]{24}===$")
 
     def test_claude_metadata_mode_excludes_transcript_tool_and_error_bytes(self):
         secret = "PRIVATE_TRANSCRIPT_SENTENCE"
@@ -572,6 +554,7 @@ class SessionCatchupClaudeToolResultTests(unittest.TestCase):
         output = self.run_main("--metadata")
 
         self.assertIn("SESSION CATCHUP AVAILABLE", output)
+        self.assertIn("separate explicit request", output)
         self.assertIn("Unsynced entries:", output)
         for leaked in (
             secret,
@@ -669,6 +652,234 @@ class SessionCatchupClaudeToolResultTests(unittest.TestCase):
             "  Tools: Bash: pytest -q -> FAILED (pytest: command not found)\n",
             self.run_main(),
         )
+
+
+class SessionCatchupNamedPlanTests(unittest.TestCase):
+    """Explicit catch-up for a project whose plan lives in .planning/<id>/."""
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.root = Path(self.tempdir.name)
+        env_patch = mock.patch.dict(os.environ)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        self.project_dir = self.root / "project"
+        self.project_dir.mkdir()
+        self.project_path = str(self.project_dir)
+        self.module = load_module(SCRIPT_SOURCE)
+        sanitized = self.module._claude_sanitize(
+            self.module.normalize_path(self.project_path)
+        )
+        self.claude_project_dir = self.root / ".claude" / "projects" / sanitized
+        self.claude_project_dir.mkdir(parents=True)
+
+    def make_named_plan(self):
+        # init-session.sh "Name" writes .planning/<id>/ and nothing at the root.
+        plan = self.project_dir / ".planning" / "2026-12-19-demo" / "task_plan.md"
+        plan.parent.mkdir(parents=True)
+        plan.write_text("# Task Plan\n", encoding="utf-8")
+        return plan
+
+    def write_session(self, plan_file):
+        records = [
+            {
+                "type": "assistant",
+                "cwd": self.project_path,
+                "message": {"content": [{"type": "text", "text": "x" * 6000}]},
+            },
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_plan",
+                            "name": "Write",
+                            "input": {"file_path": str(plan_file)},
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "user",
+                "message": {"content": "Now refactor the parser after the plan update"},
+            },
+        ]
+        path = self.claude_project_dir / "22222222-aaaa-bbbb-cccc-000000000002.jsonl"
+        with path.open("w", encoding="utf-8") as f:
+            for record in records:
+                f.write(json.dumps(record) + "\n")
+
+    def run_main(self, mode):
+        stdout = io.StringIO()
+        with mock.patch("pathlib.Path.home", return_value=self.root):
+            with mock.patch.object(
+                self.module.sys,
+                "argv",
+                ["session-catchup.py", mode, self.project_path],
+            ):
+                with redirect_stdout(stdout):
+                    self.module.main()
+        return stdout.getvalue()
+
+    def test_named_plan_without_root_files_gets_catchup(self):
+        self.write_session(self.make_named_plan())
+
+        self.assertIn("SESSION CATCHUP AVAILABLE", self.run_main("--metadata"))
+        self.assertIn(
+            "Now refactor the parser after the plan update", self.run_main("--replay")
+        )
+
+    def test_project_without_a_plan_stays_silent(self):
+        self.write_session(self.project_dir / "task_plan.md")
+
+        self.assertEqual("", self.run_main("--metadata"))
+        self.assertEqual("", self.run_main("--replay"))
+
+    def test_planning_folder_without_a_plan_stays_silent(self):
+        # Session attachments and archived plans are not an active plan.
+        (self.project_dir / ".planning" / "sessions").mkdir(parents=True)
+        archived = self.project_dir / ".planning" / ".archive" / "2026-12-01-old" / "task_plan.md"
+        archived.parent.mkdir(parents=True)
+        archived.write_text("# Task Plan\n", encoding="utf-8")
+        # A transcript without cwd, which --replay reports as quarantined
+        # once it looks at the store.
+        legacy = self.claude_project_dir / "33333333-aaaa-bbbb-cccc-000000000003.jsonl"
+        legacy.write_text(
+            json.dumps({"type": "user", "message": {"content": "x" * 6000}}) + "\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual("", self.run_main("--metadata"))
+        self.assertEqual("", self.run_main("--replay"))
+
+    def test_invalid_plan_paths_do_not_trigger_history_discovery(self):
+        # Even a same-project transcript must stay unread without a real plan.
+        self.write_session(self.project_dir / "task_plan.md")
+        plans = self.project_dir / ".planning"
+        (plans / "sessions" / "task_plan.md").mkdir(parents=True)
+        for slug in (".scratch", "two words", "-draft"):
+            (plans / slug).mkdir()
+            (plans / slug / "task_plan.md").write_text("# Not a valid plan ID")
+        for copy in shipped_copies():
+            rel = copy.relative_to(REPO_ROOT)
+            if rel.parts[0] in ("scripts", ".hermes"):
+                continue  # These readers do not use the project-plan gate.
+            reader = load_copy(copy)
+            for mode in ("--metadata", "--replay"):
+                with self.subTest(copy=rel.as_posix(), mode=mode), ExitStack() as stack:
+                    argv = ["session-catchup.py", mode, self.project_path]
+                    stack.enter_context(mock.patch.object(reader.sys, "argv", argv))
+                    for name in ("get_session_candidates", "get_project_dir", "detect_ide"):
+                        if hasattr(reader, name):
+                            stack.enter_context(mock.patch.object(
+                                reader, name, side_effect=AssertionError("unexpected discovery")
+                            ))
+                    with redirect_stdout(io.StringIO()) as output:
+                        reader.main()
+                    self.assertEqual("", output.getvalue())
+
+    def test_root_directory_is_not_a_file_and_does_not_hide_a_named_plan(self):
+        (self.project_dir / "progress.md").mkdir()
+        self.write_session(self.project_dir / "progress.md")
+        self.assertEqual("", self.run_main("--replay"))
+        self.write_session(self.make_named_plan())
+        self.assertIn("SESSION CATCHUP AVAILABLE", self.run_main("--metadata"))
+
+    def test_named_plan_directory_in_place_of_file_stays_silent(self):
+        plan = self.project_dir / ".planning" / "sessions" / "task_plan.md"
+        plan.mkdir(parents=True)
+        self.write_session(plan)
+        self.assertEqual("", self.run_main("--metadata"))
+        self.assertEqual("", self.run_main("--replay"))
+
+    def test_linked_named_plan_does_not_enable_history(self):
+        outside = self.root / "other"
+        outside.mkdir()
+        (outside / "task_plan.md").write_text("# Other project")
+        plans = self.project_dir / ".planning"
+        plans.mkdir()
+        alias = plans / "linked"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(alias))
+        else:
+            alias.symlink_to(outside, target_is_directory=True)
+            (plans / "test").mkdir()
+            (plans / "test" / "task_plan.md").symlink_to(outside / "task_plan.md")
+        self.write_session(alias / "task_plan.md")
+        self.assertEqual("", self.run_main("--metadata"))
+        self.assertEqual("", self.run_main("--replay"))
+
+    def test_mastracode_replays_utf8_on_cp1252_stdout(self):
+        self.write_session(self.make_named_plan())
+        transcript, = self.claude_project_dir.glob("*.jsonl")
+        with transcript.open("a", encoding="utf-8") as output:
+            json.dump({"type": "user", "message": {"content":
+                       "Preserve the project label \u4e01 in the output."}}, output, ensure_ascii=False)
+            output.write("\n")
+        script = REPO_ROOT / ".mastracode/skills/planning-with-files/scripts/session-catchup.py"
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.root / ".claude"),
+                   PYTHONIOENCODING="cp1252:strict")
+        result = subprocess.run(
+            [sys.executable, str(script), "--replay", self.project_path],
+            env=env, capture_output=True, timeout=20,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("Preserve the project label \u4e01", result.stdout.decode("utf-8"))
+
+    def test_every_copy_lets_a_named_plan_through(self):
+        self.make_named_plan()
+
+        class Reached(Exception):
+            pass
+
+        def reached(*args, **kwargs):
+            raise Reached
+
+        argv = ["session-catchup.py", "--metadata", self.project_path]
+        for copy in shipped_copies():
+            reader = load_copy(copy)
+            with self.subTest(copy=copy.relative_to(REPO_ROOT).as_posix()):
+                with ExitStack() as stack:
+                    stack.enter_context(mock.patch.object(reader.sys, "argv", argv))
+                    # The first discovery step of each copy. Reaching it means
+                    # the plan check passed; the root and .hermes copies have
+                    # no such check.
+                    for name in ("get_session_candidates", "get_project_dir", "detect_ide"):
+                        if hasattr(reader, name):
+                            stack.enter_context(mock.patch.object(reader, name, reached))
+                    with self.assertRaises(Reached):
+                        reader.main()
+
+
+class SessionCatchupTranscriptEncodingTests(unittest.TestCase):
+    def test_every_copy_reads_transcripts_as_utf8(self):
+        # Without an encoding, open() uses the locale's, which is the ANSI code
+        # page on Windows. U+4E01 is E4 B8 81 in UTF-8, and cp1252 has no 0x81.
+        text = "\u4e01"
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Path(tmp) / "session.jsonl"
+            transcript.write_text(
+                json.dumps({"type": "user", "message": {"content": text}}, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+
+            def open_with_cp1252_default(file, mode="r", *args, **kwargs):
+                if "b" not in mode:
+                    kwargs.setdefault("encoding", "cp1252")
+                return io.open(file, mode, *args, **kwargs)
+
+            for copy in shipped_copies():
+                reader = load_copy(copy)
+                if not hasattr(reader, "parse_session_messages"):
+                    continue
+                with self.subTest(copy=copy.relative_to(REPO_ROOT).as_posix()):
+                    with mock.patch.object(reader, "open", open_with_cp1252_default, create=True):
+                        messages = reader.parse_session_messages(transcript)
+                    self.assertEqual(text, messages[0]["message"]["content"])
 
 
 class OpencodeToolResultAnnotationTests(unittest.TestCase):

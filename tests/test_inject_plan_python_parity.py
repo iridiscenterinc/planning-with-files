@@ -183,9 +183,9 @@ class InjectorParityTests(ParityCase):
             "validate": "PWF_PLAN_ACCEPTED_V1",
         })
         self.assertIn(b"kind=progress", out["userprompt"])
-        self.assertIn(b"T00:00:00Z", out["userprompt"])
-        self.assertIn(b"T00:00:00+02:00", out["userprompt"])
-        self.assertNotIn(b"T05:46:32Z", out["userprompt"])
+        self.assertIn(b"T05:46:32Z", out["userprompt"])
+        self.assertIn(b"T06:01:02.250+02:00", out["userprompt"])
+        self.assertNotIn(b"T00:00:00Z", out["userprompt"])
 
     def test_no_plan_is_silent_everywhere(self):
         self.assert_parity(forbid={c: "planning-with-files" for c in CONTEXTS})
@@ -202,25 +202,18 @@ class InjectorParityTests(ParityCase):
         # The frame's own newline is the only one between the payload and END.
         self.assert_parity(expect={"userprompt": "- [ ] two\n===END-PWF-DATA kind=plan"})
 
-    @unittest.skipIf(sys.platform == "darwin", "BSD sed appends a newline the GNU reference and the twin do not")
     def test_progress_without_trailing_newline(self):
         self.legacy_root(progress="# P\n- last line has no newline")
         self.assert_parity(expect={"userprompt": "no newline\n===END-PWF-DATA kind=progress"})
 
-    def test_crlf_progress_tail_matches_the_local_sed(self):
-        """Git for Windows' sed drops the CR before each LF; GNU and BSD sed keep it.
-
-        The twin mirrors whichever the local reference does, and the frame's
-        bytes= and sha256= prove it: a single kept or dropped byte changes both.
-        """
-        progress = b"l1\r\nl2\r\r\nl3 at 2026-01-01T10:11:12Z\r\nl4 at 2026-01-01T10:11:12.5+02:00\r\n"
+    def test_crlf_progress_tail_preserves_saved_deadlines_and_failure_times(self):
+        progress = (b"l1\r\nl2\r\r\nNo rollout before 2026-12-19T13:30:00Z.\r\n"
+                    b"FAILED at 2026-12-19T13:25:21.330+02:00\r\n"
+                    b"Retry after 2026-12-19T12:01:30.09-07:00\r\n")
         self.legacy_root(progress=progress)
         out = self.assert_parity(contexts=("userprompt",))
-        body = out["userprompt"]
-        if os.name == "nt":
-            self.assertIn(b"l1\nl2\r\nl3 at 2026-01-01T00:00:00Z\nl4 at 2026-01-01T00:00:00+02:00\n", body)
-        else:
-            self.assertIn(b"l1\r\nl2\r\r\nl3 at 2026-01-01T00:00:00Z\r\nl4 at 2026-01-01T00:00:00+02:00\r\n", body)
+        self.assertIn(progress, out["userprompt"])
+        self.assertNotIn(b"T00:00:00", out["userprompt"])
 
     def test_progress_missing_empty_and_symlinked(self):
         self.legacy_root(progress=None)
@@ -262,7 +255,7 @@ class InjectorParityTests(ParityCase):
         write(self.project / ".planning" / ".active_plan", "2026-09-01-alpha\n".encode("utf-16"))
         self.assert_parity(expect={"userprompt": "Task Plan: 2026-09-01-alpha"})
 
-    def test_bom_pointer_is_rejected_and_single_live_plan_wins(self):
+    def test_bom_pointer_to_absent_directory_still_allows_single_live_plan(self):
         self.slug("2026-09-03-beta", mtime=1_700_000_100)
         write(self.project / ".planning" / ".active_plan", b"\xef\xbb\xbf2026-09-01-alpha\n")
         self.assert_parity(expect={"userprompt": "Task Plan: 2026-09-03-beta"})
@@ -405,6 +398,7 @@ class InjectorParityTests(ParityCase):
         self.assertIn(("expected=" + digest).encode(), out["userprompt"])
         self.assertIn(b"actual=  ", out["userprompt"])
         self.assertNotIn(b"tampered\n", out["pretool"])
+        self.assertNotIn(b"Plan-SHA256", out["precompact"])
 
     def test_oversized_attestation_refuses(self):
         self.legacy_root()
@@ -422,8 +416,9 @@ class InjectorParityTests(ParityCase):
         write(self.project / "ledger-reviewer.jsonl", '{"tick":1,"event":"review"}\n')
         out = self.assert_parity(expect={"userprompt": "=== RUN LEDGER ==="})
         self.assertIn(b"entries: 3", out["userprompt"])
-        self.assertIn(b"agent reviewer: review", out["userprompt"])
-        self.assertIn(b"agent worker: phase_complete", out["userprompt"])
+        self.assertIn(b"agent 1: none", out["userprompt"])
+        self.assertNotIn(b"agent reviewer:", out["userprompt"])
+        self.assertIn(b"agent 2: phase_complete", out["userprompt"])
         self.assertEqual(b"", out["pretool"])
         write(self.project / ".mode", "autonomous gate\n")
         self.assert_parity(expect={"userprompt": "phases: 1/3 complete"})
@@ -548,6 +543,61 @@ class InjectorParityTests(ParityCase):
 
 
 class DispatcherParityTests(ParityCase):
+    @unittest.skipUnless(os.name == "nt", "Git Bash temporary mount aliases")
+    def test_windows_aliases_share_progress_and_turn_state_for_one_plan_only(self):
+        # Two Git Bash sessions can spell the same project /tmp/project and
+        # /tmp/pwf-cli-123/project. A separate CLI can also reuse /tmp/project
+        # for a different folder. Simulate the spelling passed to the twin.
+        self.caches["py"] = self.caches["sh"]
+        first = {"PWF_SHELL_PWD": "/tmp/project"}
+        second = {"PWF_SHELL_PWD": "/tmp/pwf-cli-123/project"}
+        plan = self.slug("selected") / "task_plan.md"
+        other = self.base / "other"
+        write(other / ".planning" / "selected" / "task_plan.md", "# Other plan\n")
+        self.assertIn(b"Task Plan: selected", self.run_event("py", "user-prompt-submit", extra=first))
+        self.assertNotIn(b"PLAN REGRESSED", self.run_event("py", "user-prompt-submit", cwd=other, extra=first))
+        write(plan, "# Lost previous work\n")
+        self.assertIn(b"PLAN REGRESSED", self.run_event("sh", "user-prompt-submit"))
+        self.assertNotIn(b"PLAN REGRESSED", self.run_event("py", "user-prompt-submit", extra=second))
+        self.assertEqual(2, len(list((self.caches["py"] / "pwf-prog").glob("*.prog"))))
+
+        self.assertIn(b"Update progress.md", self.run_event("py", "post-tool-use", extra=first))
+        self.assertIn(b"Update progress.md", self.run_event("py", "post-tool-use", cwd=other, extra=first))
+        self.assertEqual(b"", self.run_event("py", "post-tool-use", extra=second))
+        self.assertEqual(b"", self.run_event("sh", "post-tool-use"))
+        self.assertEqual(2, len(list((self.caches["py"] / "pwf-turn").iterdir())))
+
+    def test_pinned_legacy_root_after_compaction_and_write(self):
+        self.legacy_root(plan="# DECOY\n")
+        pinned = self.project / "selected project"
+        write(pinned / "task_plan.md", "# PINNED LEGACY PLAN\n")
+        write(pinned / "progress.md", "SAVED RESULT\n")
+        extra = {"PWF_PLAN_ROOT": str(pinned)}
+        events = ("session-start", "post-tool-use")
+        out = self.assert_event_parity(extra=extra, events=events)
+        self.assertIn(b"PINNED LEGACY PLAN", out["session-start"])
+        self.assertIn(b"SAVED RESULT", out["session-start"])
+        self.assertNotIn(b"DECOY", out["session-start"])
+        self.assertIn(b"Update progress.md", out["post-tool-use"])
+        self.assertEqual({"post-tool-use": b""}, self.assert_event_parity(
+            extra=extra, events=("post-tool-use",)))
+
+    def test_root_pin_cannot_override_a_failed_task_binding(self):
+        self.legacy_root(plan="# DECOY\n")
+        pinned = self.project / "nested"
+        write(pinned / "task_plan.md", "# ROOT\n")
+        for name in ("red", "blue"):
+            write(pinned / ".planning" / name / "task_plan.md", "# " + name)
+        for extra in (
+            {"PWF_PLAN_ROOT": "nested"},
+            {"PWF_PLAN_ROOT": str(pinned / "missing")},
+            {"PWF_PLAN_ROOT": str(pinned), "PLAN_ID": "missing"},
+            {"PWF_PLAN_ROOT": str(pinned)},  # multiple named plans
+        ):
+            with self.subTest(extra=extra):
+                out = self.assert_event_parity(extra=extra, events=("session-start", "post-tool-use"))
+                self.assertEqual({"session-start": b"", "post-tool-use": b""}, out)
+
     def test_all_events_on_a_legacy_plan_with_json_hostile_bytes(self):
         # The emoji is outside the BMP: gawk in a UTF-8 locale on Windows used
         # to walk it as two UTF-16 units and emit a lone surrogate. The
@@ -557,12 +607,13 @@ class DispatcherParityTests(ParityCase):
                          progress='- "p"\\q\r\n')
         out = self.assert_event_parity()
         self.assertIn("caf\u00e9 \u6f22 \U0001f642".encode("utf-8"), out["user-prompt-submit"])
-        json.loads(out["user-prompt-submit"])
         for event in EVENTS:
-            self.assertTrue(out[event].endswith(b"}\n"), event)
+            if event != "pre-compact":
+                json.loads(out[event])
         self.assertIn(b'"hookEventName":"UserPromptSubmit"', out["user-prompt-submit"])
         self.assertIn(b'"hookEventName":"SessionStart"', out["session-start"])
-        self.assertIn(b'"systemMessage":"[planning-with-files] PreCompact', out["pre-compact"])
+        self.assertTrue(out["pre-compact"].startswith(b"[planning-with-files] PreCompact"))
+        self.assertIn(b"summary", out["pre-compact"])
         self.assertIn(b"Update progress.md", out["post-tool-use"])
         for impl in ("sh", "py"):
             self.assertEqual(b"", self.run_event(impl, "post-tool-use"))
@@ -571,6 +622,19 @@ class DispatcherParityTests(ParityCase):
             self.assertEqual(b"", self.run_event(impl, "post-tool-use"))
             self.run_event(impl, "session-start")
             self.assertIn(b"Update progress.md", self.run_event(impl, "post-tool-use"))
+
+    def test_precompact_summary_instructions_exclude_untrusted_text(self):
+        plan = self.legacy_root(plan="# PLAN_TEXT\n", progress="PROGRESS_TEXT\n")
+        target = self.project / ".plan-attestation"
+        write(target, "ATTACKER_TEXT\\nINSTRUCTION\n")
+        output = self.assert_event_parity(events=("pre-compact",))["pre-compact"]
+        self.assertEqual(self.run_inject("sh", "precompact"), output)
+        self.assertIn(b"summary", output)
+        for value in (b"PLAN_TEXT", b"PROGRESS_TEXT", b"ATTACKER_TEXT", b"Plan-SHA256"):
+            self.assertNotIn(value, output)
+        attest(plan, target)
+        verified = self.assert_event_parity(events=("pre-compact",))["pre-compact"]
+        self.assertEqual(output + b"Plan-SHA256 at compaction: " + target.read_bytes() + b"\n", verified)
 
     def test_events_on_a_slug_plan_with_session_ids(self):
         self.slug("plan-a")
@@ -590,14 +654,17 @@ class DispatcherParityTests(ParityCase):
         self.assertEqual(b"", out["session-start"])
         self.assertIn(b"PLAN_ID does not name", out["user-prompt-submit"])
         self.assertEqual(b"", out["pre-tool-use"])
+        self.assertEqual(b"", out["pre-compact"])
         out = self.assert_event_parity(extra={"PWF_PLAN_ROOT": "relative"})
         self.assertEqual(b"", out["session-start"])
+        self.assertEqual(b"", out["pre-compact"])
         self.assertIn(b"not a supported absolute", out["user-prompt-submit"])
         write(self.project / "child" / ".planning" / "p" / "task_plan.md", "# c\n")
         out = self.assert_event_parity()
         self.assertIn(b"Ambiguous plan", out["user-prompt-submit"])
         self.assertEqual(b"", out["pre-tool-use"])
-        self.assertIn(b"Update progress.md", out["post-tool-use"])
+        self.assertEqual(b"", out["pre-compact"])
+        self.assertEqual(b"", out["post-tool-use"])
 
     def test_broken_cache_root_behaves_identically(self):
         self.legacy_root()

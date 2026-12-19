@@ -5,7 +5,11 @@
 # that share a cwd with a plan but never opted into it.
 [ "${PLANNING_DISABLED:-}" = "1" ] && exit 0
 
-HOOK_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+HOOK_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)" || exit 0
+# Git Bash skips automatic argument conversion for some quoted paths.
+if command -v cygpath >/dev/null 2>&1; then
+    HOOK_DIR="$(cygpath -m -- "$HOOK_DIR")" || exit 0
+fi
 
 validate_python_candidate() {
     _tp_candidate="$1"
@@ -97,37 +101,6 @@ else
     PROGRESS_FILE="${PLAN_PREFIX}progress.md"
 fi
 [ -f "$PLAN_FILE" ] || [ "$PLAN_AMBIGUOUS" = "1" ] || exit 0
-
-# --- Re-arm the once-per-turn PostToolUse nudge (issue #239). ---
-# One user message is one turn, and this hook fires once per turn, so clearing
-# the marker here is what makes the nudge appear once after the first write
-# instead of after every matching tool call.
-#
-# The key is computed from post-tool-use.sh's OWN plan-file expression, not
-# from $PLAN_FILE above. This hook resolves a PWF_PLAN_ROOT pin and that one
-# does not, so the two spellings diverge under a pin; keying off the shared
-# expression keeps both sides on one marker. A mismatch here would not be
-# loud: the marker would never be cleared and the nudge would fire once per
-# session instead of once per turn.
-TURN_PLAN_FILE="${PLAN_DIR:+${PLAN_DIR}/}task_plan.md"
-if [ -n "${XDG_CACHE_HOME:-}" ]; then
-    TURN_ROOT="${XDG_CACHE_HOME}/pwf-turn"
-elif [ -n "${HOME:-}" ]; then
-    TURN_ROOT="${HOME}/.cache/pwf-turn"
-else
-    TURN_ROOT="${TMPDIR:-/tmp}/pwf-turn"
-fi
-if [ "$PLAN_AMBIGUOUS" = "0" ] && [ -d "$TURN_ROOT" ]; then
-    case "$TURN_PLAN_FILE" in
-        /*|[A-Za-z]:*|\\\\*) TURN_KEY_SRC="$TURN_PLAN_FILE" ;;
-        *) TURN_KEY_SRC="${PWD}/${TURN_PLAN_FILE}" ;;
-    esac
-    TURN_KEY_SRC="${TURN_KEY_SRC}|${PWF_SESSION_ID:-}"
-    TURN_KEY=$(printf '%s' "$TURN_KEY_SRC" \
-        | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } \
-        | awk '{print $1}' | cut -c1-16)
-    [ -n "$TURN_KEY" ] && rm -f -- "${TURN_ROOT}/${TURN_KEY}" 2>/dev/null || :
-fi
 
 # Session isolation: if .planning/sessions/ exists, only attached sessions see
 # plan context. Absence of the sessions dir means legacy single-session mode —
@@ -250,17 +223,37 @@ if [ -f "$PLAN_FILE" ]; then
     fi
 
     PWF_PYTHON="$(trusted_python 2>/dev/null)" || PWF_PYTHON=""
+    # PostToolUse shares this admission path and the exact plan key. Only the
+    # installed injector handles cache files. Without it, keep the reminder.
+    TURN_ACTION=clear
+    [ "${1:-}" = "--claim-turn-marker" ] && TURN_ACTION=claim
+    TURN_RESULT=""
+    if [ -n "$PWF_PYTHON" ]; then
+        for _base in "$HOOK_DIR/.." "$HOOK_DIR/../../.agents"; do
+            _injector="$_base/skills/planning-with-files/scripts/inject-plan.py"
+            [ -f "$_injector" ] && [ ! -L "$_injector" ] || continue
+            TURN_RESULT=$("$PWF_PYTHON" -I -X utf8 -B "$_injector" --turn-marker "$TURN_ACTION" "$PLAN_FILE" 2>/dev/null) || TURN_RESULT=""
+            break
+        done
+    fi
+    if [ "$TURN_ACTION" = claim ]; then
+        [ "$TURN_RESULT" = seen ] || printf '%s\n' PWF_EMIT_NUDGE_V1
+        exit 0
+    fi
     if [ -z "$PWF_PYTHON" ] || [ ! -f "${HOOK_DIR}/context_frame.py" ]; then exit 0; fi
     if [ -n "$PLAN_DIR" ]; then ATTEST_FILE="${PLAN_DIR}/.attestation"; else ATTEST_FILE="${PLAN_PREFIX}.plan-attestation"; fi
     if [ -n "$PLAN_DIR" ]; then MODE_FILE="${PLAN_DIR}/.mode"; else MODE_FILE="${PLAN_PREFIX}.mode"; fi
-    PLAN_CONTEXT=$("$PWF_PYTHON" -I -X utf8 "${HOOK_DIR}/context_frame.py" plan "$PLAN_FILE" --head 50 --attestation "$ATTEST_FILE" --mode "$MODE_FILE" 2>&1)
+    PLAN_CONTEXT=$("$PWF_PYTHON" -I -X utf8 -B "${HOOK_DIR}/context_frame.py" plan "$PLAN_FILE" --head 50 --attestation "$ATTEST_FILE" --mode "$MODE_FILE" --include-goal 2>&1)
     if [ $? -ne 0 ]; then printf '%s\n' "$PLAN_CONTEXT"; exit 0; fi
     echo "[planning-with-files] ACTIVE PLAN — current state:"
     printf '%s\n' "$PLAN_CONTEXT"
     echo ""
     if [ -f "$PROGRESS_FILE" ]; then
         PROGRESS_CONTEXT=$("$PWF_PYTHON" -I -X utf8 "${HOOK_DIR}/context_frame.py" progress "$PROGRESS_FILE" --tail 20 2>&1)
-        [ $? -eq 0 ] && printf '%s\n' "$PROGRESS_CONTEXT"
+        if [ $? -eq 0 ]; then
+            printf '%s\n' "$PROGRESS_CONTEXT"
+            echo "[planning-with-files] Preview may omit failures. Read the selected progress.md and verify current results before claiming success."
+        fi
     fi
     echo ""
     echo "[planning-with-files] Read findings.md for research context. Continue from the current phase."

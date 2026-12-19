@@ -44,3 +44,39 @@ def test_skill_body_stays_within_reading_budget(relative):
         "Refresh `## Next Step`",
     ):
         assert marker in beginning, f"{relative}: {marker!r} is missing from the first 900 words"
+
+
+@pytest.mark.parametrize("relative", SKILLS)
+def test_three_file_loop_precedes_optional_verification(relative):
+    body = (ROOT / relative).read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    opening = " ".join(body.split()[:260])
+    for name in ("task_plan.md", "findings.md", "progress.md", "Next Step"):
+        assert name in opening
+    assert "verify-plan.py" not in opening
+    assert "unresolved" in body
+
+
+@pytest.mark.parametrize("relative", SKILLS)
+def test_change_and_review_loop_survives_shortening(relative):
+    body = (ROOT / relative).read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    opening = " ".join(body.split()[:320])
+    assert "earlier agent" in opening and "its container" in opening
+    assert "If both can hold" in opening
+    assert "full assertion" in body
+    assert "confirm the save" in body
+    assert "--independent" in body
+
+
+@pytest.mark.parametrize("relative", SKILLS)
+def test_per_requirement_evidence_stays_in_the_three_file_loop(relative):
+    body = (ROOT / relative).read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    opening, rest = body.split("## Status and optional verification", 1)
+    assert "latest result for each requirement" in opening
+    assert "reproduce each bug first with a bounded example" in opening
+    assert "Run new tests on their own" in opening
+    assert "would catch its own bug" in opening
+    assert "unchanged baseline under the same conditions" in opening
+    guide = (ROOT / relative).with_name("verification.md").read_text(encoding="utf-8")
+    assert "Remove just one fix" in guide
+    assert "--require first second proof --independent proof" in guide
+    assert "guard --independent ID" in rest
