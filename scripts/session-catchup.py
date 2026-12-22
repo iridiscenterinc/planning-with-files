@@ -502,7 +502,9 @@ def _format_opencode_part(data: Dict, session_id: str) -> Optional[Dict]:
     short = safe_session_label(session_id)
     if ptype == 'tool':
         tool_value = data.get('tool')
-        tool = tool_value.lower() if isinstance(tool_value, str) else ''
+        if not isinstance(tool_value, str):
+            return None
+        tool = tool_value.lower()
         state = data.get('state') or {}
         input_ = state.get('input') if isinstance(state, dict) else None
         input_ = input_ if isinstance(input_, dict) else {}
@@ -512,7 +514,10 @@ def _format_opencode_part(data: Dict, session_id: str) -> Optional[Dict]:
         if tool == 'patch':
             return {'session': short, 'summary': f"Tool patch: {input_.get('filePath', '')}"}
         if tool == 'bash':
-            cmd = (input_.get('command') or '')[:80]
+            command = input_.get('command', '')
+            if not isinstance(command, str):
+                return None
+            cmd = command[:80]
             return {'session': short, 'summary': f"Tool bash: {cmd}"}
         return {'session': short, 'summary': f"Tool {tool}"}
     if ptype == 'text':
@@ -713,6 +718,19 @@ def opencode_catchup(project_path: str, mode: str = 'no-history') -> None:
         print(frame_untrusted_context('transcript', f"  {msg['summary']}"))
 
 
+def configure_utf8_stdio() -> None:
+    """Keep replay text intact when the host defaults to a legacy code page."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding='utf-8', errors='replace')
+            except (OSError, ValueError):
+                # Replaced/captured streams may not permit reconfiguration.
+                # The hook remains advisory, so retain the existing stream.
+                pass
+
+
 def main():
     mode, project_path = parse_cli_args(sys.argv)
 
@@ -721,6 +739,8 @@ def main():
     # database discovery.
     if mode == 'no-history':
         return
+
+    configure_utf8_stdio()
 
     ide = detect_ide()
 
