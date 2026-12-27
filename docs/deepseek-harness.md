@@ -5,7 +5,7 @@ planning-with-files treats [DeepSeek Harness](https://github.com/deepseek-ai/dee
 - **The skill.** dsh discovers `SKILL.md` files in `<project>/.dsh/skills`, `<project>/.agents/skills`, `~/.dsh/skills` and `~/.agents/skills`, so the workflow instructions load like any other skill, and `/planning-with-files` typed in the composer invokes it.
 - **The native plugin** `dsh-planning-with-files`, a Cordis plugin bundle. It subscribes to dsh's lifecycle events to inject the plan on every prompt, remind after writes, re-inject the plan after compaction and hold a gated turn open until the plan reports complete, and it registers `/pwf`, `/pwf-status` and the `pwf_init`, `pwf_status`, `pwf_check` tools. Source: `.dsh/packages/dsh-planning-with-files/` in this repository.
 
-The plugin is built and tested against the published `@deepseek-ai/dsh` 0.1.5-rc.2 and the `@deepseek-ai/*` 0.1.5-rc.2 libraries it installs (Cordis 4.0.2).
+The [source build](../.dsh/packages/dsh-planning-with-files/package.json) uses the `@deepseek-ai/dsh-*` 0.2.0-rc.2 libraries and Cordis 4.0.4.
 
 ## What you get
 
@@ -99,10 +99,12 @@ The environment variables are read from the `dsh` process, because the plugin ru
 
 dsh cannot refuse to end a turn, but `agent/turn-stopping` is awaited before the turn closes, and a listener that steers the agent makes the machine run another step. The gate uses that: when a gated plan still has an `in_progress` phase, the plugin steers the agent with the same reason the Claude Code Stop gate prints, and the agent continues. Decision table, shared with `check-complete.sh --gate` and the OpenCode plugin:
 
-1. `<plan-dir>/.mode` contains the `gate` token (`/pwf --gated`, `pwf_init` with `mode: gated`, or `init-session.sh --gated`).
+1. The selected plan’s `.mode` or the project-root `.mode` contains the `gate` token. A root gate also applies to named plans, even when they have no local marker.
 2. An `in_progress` phase exists, counted as the per-field maximum of `**Status:** in_progress` lines and inline `[in_progress]` markers.
 3. The block counter `<plan-dir>/.stop_blocks` is below `PWF_GATE_CAP` (default 20), counted within the current phase: a phase that completed since the previous block starts a fresh budget.
-4. The progress fingerprint changed since the previous block. It combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines; an unchanged fingerprint releases the turn.
+4. The progress fingerprint changed since the previous block. By default it combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines. An unchanged fingerprint releases the turn.
+
+With plugin 1.1.0 or later, set `PWF_GATE_PROGRESS=outcomes` in the host environment to ignore repeated reports. After the first request, the gate looks for more completed phases or checked phase tasks. If the selected task has a verification record, the gate yields to the [explicit guard](../skills/planning-with-files/verification.md#when-a-task-is-blocked).
 
 Each block increments the counter and records the plan's progress fingerprint, so the shell gate and the dsh gate share one state. Subagent children are never held: the gate applies to the delegating agent only. This is Tier 2 in the host capability tiers (follow-up inject): the continuation is a new step, not a refusal, and a user who wants the turn to stop can edit the plan, clear the `.mode` file, set `PLANNING_DISABLED=1`, or set `gate: false` on the row.
 

@@ -4,6 +4,63 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [3.36.3] - 2026-12-27
+
+### Fixed
+
+- The npm page for 3.36.2 showed no README even though the archive contained it. The generated npm overview now links to the full reference and release history on GitHub. It keeps the sponsor table, contributor portraits and installation instructions. The builder checks the sponsor table and rejects output above 56 KiB before writing.
+
+## [3.36.2] - 2026-12-27
+
+### Fixed
+
+- A partially configured [tracked Stop check](docs/tracked-stop.md) could fall back to the ordinary phase gate and request another turn. In Claude Code and Codex, supplying any guard setting now selects a read-only handoff. Eligible sessions receive an unverified reminder when required settings are incomplete. Unset all four settings to restore ordinary gate behavior.
+- The shell and PowerShell checkers and initializers now recognize `gate` as a separate lowercase word. Text such as `investigate` or `gate-off` no longer activates continuation. A project-root `.mode` containing `gate` still applies to every named plan. A plan can also enable the gate locally.
+- The shell and Python injectors now require the exact `plan-guard-off` token before suppressing the parallel-write warning. They retain the existing attestation checks.
+
+### Thanks
+
+- [Raymond Manaloto (@sortakool)](https://github.com/sortakool) reported the original project policy inheritance issue ([#238](https://github.com/OthmanAdi/planning-with-files/issues/238)). The new checks preserve that behavior.
+
+## [3.36.1] - 2026-12-27
+
+### Security
+
+- A Codex skill linked to a shared directory could read Claude history during an explicit catch-up request. The reader now uses the path you invoked. On an ambiguous shared or npm installation, [choose the client](skills/planning-with-files/reference.md#local-session-history) with `--runtime codex`, `--runtime claude` or `--runtime opencode`. Replay masks common credential patterns and limits its output. Treat excerpts as private.
+- Pi no longer launches a history helper at startup. An explicit attestation stops on refusal or timeout. The shell helper reports an error if it cannot safely clear a marker.
+- [Verification checks](skills/planning-with-files/verification.md#what-runs-and-who-controls-it) run with a restricted environment and no parent input. Use `--expect-dir` when changing the working root or forwarding a reviewed variable with `--pass-env NAME`. Checks still run with your account’s privileges.
+- Recovery validates installed helpers and accepts only a bounded, structured worker summary. Stop checks pass only the settings needed to read the selected task.
+
+### Fixed
+
+- [Archive and restore](skills/planning-with-files/plan-inventory.md#archive-and-restore) now distinguish a refused move from a completed rename that needs inspection. Exit 2 reports both paths and the pointer state. Inspect them before retrying. The selectors coordinate concurrent pointer changes and preserve a newer selection.
+
+### Thanks
+
+- [Raja (@0RAJA)](https://github.com/0RAJA) reproduced the wrong history selection through a shared Codex link and tested an explicit runtime choice ([#427](https://github.com/OthmanAdi/planning-with-files/issues/427)).
+
+## [3.36.0] - 2026-12-26
+
+### Added
+
+- Set `PWF_GATE_PROGRESS=outcomes` on a gated plan to ignore repeated reports. After the first continuation request, the shared shell and PowerShell checkers, Hermes, OpenCode and DeepSeek Harness look for an increase in completed phases or checked phase tasks. The default still counts report lines.
+- With that option, a verification record makes the gate yield to the [explicit guard](skills/planning-with-files/verification.md#when-a-task-is-blocked). Record a dependency or approval hold, select an independent outcome and bind a check to its environment. The guard can report measured or estimated phase usage supplied by the host. A blocker or environment pin upgrades the local record to format 3. Use v3.36.0 or later across workers sharing that record.
+- The [AtomCode setup guide](docs/atomcode.md) covers shared skills and trusted plugin hooks. AtomCode 5.3.1 on Linux ignored Stop blocks in the contributor’s test.
+
+### Fixed
+
+- Codex hooks on Windows could lose the project directory when its path contained non-ASCII characters. The dispatcher now starts each handler with the same UTF-8 and isolation flags as the launcher.
+- Hermes, OpenCode and DeepSeek Harness now report the phase name from the default and analytics templates. If the section is empty, the reader stops at the next heading and falls back to the plan’s phase list.
+- The shell plan listing now measures its JSON header in bytes without starting a separate process. This keeps the command-count test stable and preserves the 16 KiB limit for Unicode paths.
+
+### Thanks
+
+- [Furkan Yıldız (@xfurqan0)](https://github.com/xfurqan0) fixed the Windows Codex dispatcher and added regression tests ([#422](https://github.com/OthmanAdi/planning-with-files/pull/422)).
+- [Tanmay Shah (@TanmayShah29)](https://github.com/TanmayShah29) caught a gap in the UTF-8 test during [review of #422](https://github.com/OthmanAdi/planning-with-files/pull/422#pullrequestreview-6491880512).
+- [@Elconde70](https://github.com/Elconde70) described the repeated approval loop and proposed the outcome and handoff checks ([#423](https://github.com/OthmanAdi/planning-with-files/issues/423)).
+- [@hyofeng](https://github.com/hyofeng) fixed phase reporting in all three adapters and tested both templates ([#425](https://github.com/OthmanAdi/planning-with-files/pull/425)).
+- [TheoCui (@TheoCui-Saulcy)](https://github.com/TheoCui-Saulcy) tested AtomCode on Linux and wrote the setup guide ([#426](https://github.com/OthmanAdi/planning-with-files/pull/426)).
+
 ## [3.35.0] - 2026-12-21
 
 ### Added

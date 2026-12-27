@@ -92,10 +92,12 @@ Each session is resolved from its own directory (`directory` on v1, `location.di
 
 The plugin's completion gate sends a follow-up message after an idle event (`session.idle` on v1, `session.status` with an `idle` status on v2). When a gated plan still has an `in_progress` phase, it re-prompts the session with the same reason the Claude Code Stop gate prints. Decision table, shared with `check-complete.sh --gate`:
 
-1. `<plan-dir>/.mode` contains the `gate` token (`/pwf --gated`, `pwf_init` with `mode: gated`, or `init-session.sh --gated`).
+1. The selected plan’s `.mode` or the project-root `.mode` contains the `gate` token. A root gate also applies to named plans, even when they have no local marker.
 2. An `in_progress` phase exists, counted as the per-field maximum of `**Status:** in_progress` lines and inline `[in_progress]` markers.
 3. The block counter `<plan-dir>/.stop_blocks` is below `PWF_GATE_CAP` (default 20), counted within the current phase: a phase that completed since the previous block starts a fresh budget.
-4. The progress fingerprint changed since the previous block. It combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines; an unchanged fingerprint releases the session.
+4. The progress fingerprint changed since the previous block. By default it combines completed and in-progress phase counts, `progress.md` lines, and total worker-ledger lines. An unchanged fingerprint releases the session.
+
+With plugin 1.4.0 or later, set `PWF_GATE_PROGRESS=outcomes` in the host environment to ignore repeated reports. After the first request, the gate looks for more completed phases or checked phase tasks. If the selected task has a verification record, the gate yields to the [explicit guard](../skills/planning-with-files/verification.md#when-a-task-is-blocked).
 
 Each block increments the counter and records the plan's progress fingerprint, so the shell gate and the OpenCode gate share one state. This is Tier 2 in the host capability tiers (follow-up inject): the continuation is a new message, not a refusal, and a user who wants the session to stop can edit the plan, clear the `.mode` file, or set `PLANNING_DISABLED=1`.
 
@@ -212,7 +214,7 @@ Automatic recovery reads project planning files only and does not open OpenCode'
 - **Claude Code**: Uses `.jsonl` files at `~/.claude/projects/`
 - **OpenCode**: Uses the SQLite store at `${XDG_DATA_HOME:-~/.local/share}/opencode/opencode.db` (v2.38.0+)
 
-Run `session-catchup.py --metadata <project>` to open OpenCode's SQLite database read-only, read same-project local session records, and emit aggregate counts only without transcript bytes. Run `session-catchup.py --replay <project>` only for a deliberate bounded nonce-framed replay. If the query fails, read `task_plan.md`, `progress.md`, and `findings.md` directly. The catchup path contains no network request or upload operation. The script ships in the skill directory the installer created (`~/.agents/skills/planning-with-files/scripts/session-catchup.py` after `-g`).
+Run `session-catchup.py --metadata --runtime opencode <project>` to open OpenCode's SQLite database read-only, read same-project local session records, and emit aggregate counts only without transcript bytes. Run `session-catchup.py --replay --runtime opencode <project>` only for a deliberate bounded nonce-framed replay. If the query fails, read `task_plan.md`, `progress.md`, and `findings.md` directly. The catchup path contains no network request or upload operation. The script ships in the skill directory the installer created (`~/.agents/skills/planning-with-files/scripts/session-catchup.py` after `-g`).
 
 ## Verify the source build
 

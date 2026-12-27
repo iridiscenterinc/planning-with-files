@@ -40,11 +40,14 @@ def tracked_stop_verified(root: Path) -> bool:
             continue
         if adapter._has_reparse_component(helper) or not helper.is_file() or info.st_nlink != 1:
             return False
+        keep = ("PWF_PLAN_ROOT", "PLAN_ID", "PLANNING_DISABLED", "SYSTEMROOT", "WINDIR",
+                "LANG", "LC_ALL", "LC_CTYPE")
         proc = subprocess.run(
             [sys.executable, "-I", "-B", str(helper), "--json", "--expect-dir", directory,
              "guard", "--scope", scope, "--require", *names, *extra, "--stop"],
             cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=5, check=False,
+            env={key: os.environ[key] for key in keep if key in os.environ},
         )
         report = adapter.parse_json(proc.stdout.decode("utf-8")) if proc.returncode == 0 else {}
         if independent is not None and report.get("independent") != {
@@ -57,8 +60,8 @@ def tracked_stop_verified(root: Path) -> bool:
 
 def main() -> None:
     payload = adapter.load_payload()
-    if "PWF_GUARD_INDEPENDENT" in os.environ or all(
-            os.environ.get(key) for key in ("PWF_GUARD_SCOPE", "PWF_GUARD_DIR", "PWF_GUARD_REQUIRE")):
+    if any(key in os.environ for key in (
+            "PWF_GUARD_SCOPE", "PWF_GUARD_DIR", "PWF_GUARD_REQUIRE", "PWF_GUARD_INDEPENDENT")):
         # A tracked Stop is a handoff, even on an in-progress gated plan. Do
         # not invoke stop.sh, which may request a continuation and write counters.
         if os.environ.get("PLANNING_DISABLED") == "1":

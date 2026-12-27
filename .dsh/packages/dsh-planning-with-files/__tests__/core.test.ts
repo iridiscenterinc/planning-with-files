@@ -2,6 +2,7 @@ import * as crypto from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   BANNER,
@@ -12,6 +13,7 @@ import {
   countSelectablePlans,
   effectiveProjectRoot,
   evaluateGate,
+  extractCurrentPhase,
   gateCounts,
   initPlan,
   ledgerLineCount,
@@ -303,6 +305,61 @@ describe("injection", () => {
 })
 
 describe("gate", () => {
+  it("counts checked phase tasks instead of progress reports in outcome mode", () => {
+    const text = [
+      "- [x] before a phase",
+      "### Phase 1: Work", "**Status:** in_progress",
+      "    - [x] indented code", "> - [x] quote",
+      "~~~", "- [x] example", "~~~", "<!--", "- [x] hidden", "-->",
+      "- [x]missing space", "- [ ] verify", "## Notes", "- [x] outside a phase",
+    ].join("\n")
+    const dir = slugPlan(root, "verify", { text, mode: "gate" })
+    const marker = path.join(dir, ".gate_last_progress")
+    const gateEnv = { ...env, PWF_GATE_PROGRESS: "outcomes" }
+    expect(evaluateGate(root, dir, gateEnv)).toContain("gate block 1/20")
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe("outcomes|0|0")
+    for (const name of ["progress.md", "ledger-worker.jsonl"]) {
+      fs.appendFileSync(path.join(dir, name), "waiting for approval\n")
+      expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    }
+    const plan = path.join(dir, "task_plan.md")
+    fs.writeFileSync(plan, text.replace("- [ ] verify", "- [X] verify\n  1. [x] nested"))
+    expect(evaluateGate(root, dir, gateEnv)).toContain("gate block 2/20")
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe("outcomes|0|2")
+    fs.writeFileSync(plan, text + "\n### Phase 2: Release\n**Status:** in_progress\n")
+    expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe("outcomes|0|2")
+  })
+
+  it("establishes a baseline on switching modes and preserves the phase budget", () => {
+    const dir = slugPlan(root, "verify", { mode: "gate" })
+    const marker = path.join(dir, ".gate_last_progress")
+    expect(evaluateGate(root, dir, env)).toContain("gate block 1/20")
+    fs.appendFileSync(path.join(dir, "progress.md"), "waiting\n")
+    expect(evaluateGate(root, dir, env)).toContain("gate block 2/20")
+    const gateEnv = { ...env, PWF_GATE_PROGRESS: "outcomes", PWF_GATE_CAP: "2" }
+    expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe("outcomes|1|1")
+    const checked = GATED_PLAN.replace("[ ] write", "[x] write")
+    const plan = path.join(dir, "task_plan.md")
+    fs.writeFileSync(plan, checked)
+    expect(evaluateGate(root, dir, gateEnv)).toBeNull()
+    expect(fs.readFileSync(path.join(dir, ".stop_blocks"), "utf8").trim()).toBe("2")
+    fs.writeFileSync(plan, checked.replace("in_progress", "complete").replace("pending", "in_progress"))
+    expect(evaluateGate(root, dir, gateEnv)).toContain("gate block 1/2")
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe("outcomes|2|2")
+  })
+
+  it.each(["file", "directory"])("yields to explicit verification for a receipt %s", (kind) => {
+    const dir = slugPlan(root, "verify", { mode: "gate" })
+    const receipt = path.join(dir, ".pwf-verification.json")
+    if (kind === "file") fs.writeFileSync(receipt, "invalid receipt")
+    else fs.mkdirSync(receipt)
+    const before = fs.readdirSync(dir)
+    expect(evaluateGate(root, dir, { ...env, PWF_GATE_PROGRESS: "outcomes" })).toBeNull()
+    expect(fs.readdirSync(dir)).toEqual(before)
+  })
+
   it.each(["1", "20"])("starts a new block budget after a completed phase with cap %s", (cap) => {
     const dir = slugPlan(root, "2026-09-02-run", { mode: "autonomous gate", attest: true, pointer: true })
     const gateEnv = { ...env, PWF_GATE_CAP: cap }
@@ -492,6 +549,21 @@ describe("root .mode floor (#238)", () => {
 })
 
 describe("init and status", () => {
+  it("falls back at the next heading when the current phase is missing", () => {
+    const hint = "## Current Phase\n\nName the phase currently being worked on.\n\n"
+    const phases = "## Phases\n### Phase 2: Build\n- **Status:** in_progress\n"
+    expect(extractCurrentPhase(hint + phases)).toBe("Phase 2: Build")
+    expect(extractCurrentPhase(hint)).toBe("No phase found")
+    expect(extractCurrentPhase(hint + "#123 follow-up\n" + phases)).toBe("#123 follow-up")
+  })
+
+  it.each(["default", "analytics"])("reports the phase from the shipped %s template", (template) => {
+    const skill = fileURLToPath(new URL("../../../../skills/planning-with-files", import.meta.url))
+    env.PLANNING_WITH_FILES_SKILL_ROOT = skill
+    expect(initPlan(root, { template }, env)).toMatchObject({ ok: true, skill_root: skill })
+    expect(summarizeStatus(root, env).current_phase).toBe("Phase 1")
+  })
+
   it("creates a gated slug plan with markers and a matching attestation, never overwriting", () => {
     const result = initPlan(root, { name: "Night Run", mode: "gated" }, env)
     expect(result.ok).toBe(true)
