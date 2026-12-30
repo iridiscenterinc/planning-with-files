@@ -499,14 +499,23 @@ function afterWhitespace(spaces: string, startColumn = 0): number {
 
 // Called only for visible Markdown, after fenced code and blockquotes are excluded.
 function stripHtmlComments(line: string): { text: string; open: boolean } {
-  const tokens = /\\.|`+|<!--/g
+  // Only a later run of exactly the same width can close a code span.
+  // Index once per line so unmatched openers never rescan the suffix.
+  const lastTickRun = new Map<number, number>()
+  for (const ticks of line.matchAll(/`+/g)) lastTickRun.set(ticks[0].length, ticks.index)
+
+  const tokens = /\\|`+|<!--/g
   let codeTicks = 0
   let from = 0
   let text = ""
   for (let token; (token = tokens.exec(line));) {
-    if (token[0][0] === "`") {
-      if (codeTicks === 0) codeTicks = token[0].length
-      else if (token[0].length === codeTicks) codeTicks = 0
+    if (token[0] === "\\" && codeTicks === 0) {
+      // Backslashes escape the next character only outside code spans.
+      tokens.lastIndex++
+    } else if (token[0][0] === "`") {
+      const run = token[0].length
+      if (run === codeTicks) codeTicks = 0
+      else if (codeTicks === 0 && (lastTickRun.get(run) ?? -1) > token.index) codeTicks = run
     } else if (token[0] === "<!--" && codeTicks === 0) {
       text += line.slice(from, token.index) + " "
       const close = line.indexOf("-->", tokens.lastIndex)
