@@ -44,6 +44,7 @@ class InitSessionPowerShellSlugTests(unittest.TestCase):
             cwd=str(cwd),
             text=True,
             encoding="utf-8-sig",
+            errors="replace",
             capture_output=True,
             check=False,
             env=child_env(),
@@ -130,6 +131,8 @@ class InitSessionPowerShellSlugTests(unittest.TestCase):
             today = date.today().isoformat()
             self.assertTrue((root / ".planning" / f"{today}-same-name").is_dir())
             self.assertTrue((root / ".planning" / f"{today}-same-name-2").is_dir())
+            self.assertFalse((root / ".planning" / f"{today}-same-name" / ".generated-id").exists())
+            self.assertEqual(b"", (root / ".planning" / f"{today}-same-name-2" / ".generated-id").read_bytes())
 
     def test_slug_plan_inherits_root_gated_mode_and_is_attested(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -551,6 +554,34 @@ exit $LASTEXITCODE
             self.assertRegex(dirs[0], rf"^{date.today().isoformat()}-[a-z0-9-]+$")
             active = (root / ".planning" / ".active_plan").read_text(encoding="utf-8-sig").strip()
             self.assertEqual(dirs[0], active)
+
+    def test_slug_keeps_the_base_letter_of_accented_letters(self) -> None:
+        for name, slug in (
+            ("Relat\u00f3rio de Inspe\u00e7\u00e3o", "relatorio-de-inspecao"),
+            ("\u00c9T\u00c9 \u00c4nderung", "ete-anderung"),
+            ("\u010ce\u0161tina \u0130zmir", "cestina-izmir"),
+            ("Revisa\u0303o", "revisao"),
+        ):
+            with self.subTest(slug=slug), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = self.run_init(root, name)
+                self.assertEqual(0, result.returncode, result.stderr)
+                dirs = [p.name for p in (root / ".planning").iterdir() if p.is_dir()]
+                self.assertEqual([f"{date.today().isoformat()}-{slug}"], dirs)
+                # Plugins use this empty marker to avoid reusing the plan under its ASCII spelling.
+                self.assertEqual(b"", (root / ".planning" / dirs[0] / ".generated-id").read_bytes())
+
+    def test_rejected_normalization_still_creates_a_selectable_plan(self) -> None:
+        for host in filter(None, (POWERSHELL, PWSH)):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = self.run_init(root, "A\ufffeB", shell=host)
+                self.assertEqual(0, result.returncode, result.stderr)
+                plan_id = f"{date.today().isoformat()}-a-b"
+                self.assertIn(f"PLAN_ID={plan_id}", result.stdout)
+                self.assertTrue((root / ".planning" / plan_id / "task_plan.md").is_file())
+                pointer = root / ".planning" / ".active_plan"
+                self.assertEqual(plan_id, pointer.read_text(encoding="utf-8-sig").strip())
 
     def test_empty_positional_name_stays_in_root_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

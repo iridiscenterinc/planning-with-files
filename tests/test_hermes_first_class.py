@@ -977,27 +977,6 @@ class HermesFirstClassTests(unittest.TestCase):
 
     # -- init and tools -------------------------------------------------------
 
-    def test_init_plan_slug_mode_writes_pointer_and_v3_markers(self) -> None:
-        with self._workspace() as root:
-            result = planning_module.init_plan(root, name="Hermes Night Run", mode="gated")
-            plan_dir = Path(result["plan_dir"])
-            self.assertTrue(plan_dir.name.endswith("-hermes-night-run"), plan_dir.name)
-            self.assertEqual(plan_dir.name, (root / ".planning" / ".active_plan").read_text(encoding="utf-8").strip())
-            self.assertEqual(["task_plan.md", "findings.md", "progress.md"], result["created"])
-            self.assertEqual("gated", result["mode"])
-            self.assertEqual("autonomous gate", result["marker"])
-            self.assertEqual("autonomous gate", (plan_dir / ".mode").read_text(encoding="ascii").strip())
-            self.assertRegex((plan_dir / ".nonce").read_text(encoding="ascii").strip(), r"^[0-9a-f]{16}$")
-            self.assertEqual("0", (plan_dir / ".stop_blocks").read_text(encoding="ascii").strip())
-            self.assertEqual(_sha(plan_dir / "task_plan.md"), (plan_dir / ".attestation").read_text(encoding="ascii").strip())
-            self.assertEqual(result["attestation"], _sha(plan_dir / "task_plan.md"))
-            again = planning_module.init_plan(root, name="Hermes Night Run", mode="gated")
-            self.assertEqual([], again["created"], "existing files are never overwritten")
-            status = json.loads(tools_module.planning_with_files_status(cwd=str(root)))
-            self.assertEqual(plan_dir.name, status["plan_id"])
-            self.assertEqual("autonomous gate", status["mode"])
-            self.assertTrue(status["attested"])
-
     def test_init_plan_keeps_a_name_without_ascii_slug_out_of_the_root_plan(self) -> None:
         with self._workspace() as root:
             initial = planning_module.init_plan(root, name="  ", mode="autonomous")
@@ -1033,6 +1012,52 @@ class HermesFirstClassTests(unittest.TestCase):
             self.assertEqual("2026-12-31-untitled-89abcdef", fresh["plan_id"])
             self.assertEqual(fresh["plan_id"], pointer.read_text(encoding="utf-8").strip())
             self.assertEqual(before, {path.name: path.read_bytes() for path in folder.iterdir()})
+
+    def test_init_plan_slug_mode_writes_pointer_and_v3_markers(self) -> None:
+        with self._workspace() as root:
+            result = planning_module.init_plan(root, name="Hermes Night Run", mode="gated")
+            plan_dir = Path(result["plan_dir"])
+            self.assertTrue(plan_dir.name.endswith("-hermes-night-run"), plan_dir.name)
+            self.assertEqual(plan_dir.name, (root / ".planning" / ".active_plan").read_text(encoding="utf-8").strip())
+            self.assertEqual(["task_plan.md", "findings.md", "progress.md"], result["created"])
+            self.assertEqual("gated", result["mode"])
+            self.assertEqual("autonomous gate", result["marker"])
+            self.assertEqual("autonomous gate", (plan_dir / ".mode").read_text(encoding="ascii").strip())
+            self.assertRegex((plan_dir / ".nonce").read_text(encoding="ascii").strip(), r"^[0-9a-f]{16}$")
+            self.assertEqual("0", (plan_dir / ".stop_blocks").read_text(encoding="ascii").strip())
+            self.assertEqual(_sha(plan_dir / "task_plan.md"), (plan_dir / ".attestation").read_text(encoding="ascii").strip())
+            self.assertEqual(result["attestation"], _sha(plan_dir / "task_plan.md"))
+            again = planning_module.init_plan(root, name="Hermes Night Run", mode="gated")
+            self.assertEqual([], again["created"], "existing files are never overwritten")
+            status = json.loads(tools_module.planning_with_files_status(cwd=str(root)))
+            self.assertEqual(plan_dir.name, status["plan_id"])
+            self.assertEqual("autonomous gate", status["mode"])
+            self.assertTrue(status["attested"])
+
+    def test_init_plan_slug_keeps_the_base_letter_of_accented_letters(self) -> None:
+        with self._workspace() as root:
+            result = planning_module.init_plan(root, name="Relat\u00f3rio de Inspe\u00e7\u00e3o")
+            plan_dir = Path(result["plan_dir"])
+            self.assertTrue(plan_dir.name.endswith("-relatorio-de-inspecao"), plan_dir.name)
+
+    def test_accent_collision_keeps_the_other_plans_contents_and_mode(self) -> None:
+        for first, second in (("Resume", "Résumé"), ("Résumé", "Resume"), ("Résumé", "Re\u0301sume\u0301"), ("Cafe", "Cafe\u0301")):
+            with self.subTest(first=first, second=second), self._workspace() as root:
+                original = planning_module.init_plan(root, name=first, mode="autonomous")
+                folder = Path(original["plan_dir"])
+                (folder / "task_plan.md").write_bytes(b"Unreviewed edit\n")
+                before = {p.name: p.read_bytes() for p in folder.iterdir()}
+                fresh = planning_module.init_plan(root, name=second, mode="gated")
+                self.assertEqual(original["plan_id"] + "-2", fresh["plan_id"])
+                self.assertEqual(before, {p.name: p.read_bytes() for p in folder.iterdir()})
+                self.assertEqual(fresh["plan_id"], (root / ".planning/.active_plan").read_text().strip())
+                self.assertEqual("autonomous gate", fresh["marker"])
+                new_dir = Path(fresh["plan_dir"])
+                current = {p.name: p.read_bytes() for p in new_dir.iterdir()}
+                numbered = "Cafe 2" if first == "Cafe" else "Resume 2"
+                third = planning_module.init_plan(root, name=numbered, mode="autonomous")
+                self.assertEqual(fresh["plan_id"] + "-2", third["plan_id"])
+                self.assertEqual(current, {p.name: p.read_bytes() for p in new_dir.iterdir()})
 
     def test_init_plan_refuses_hard_linked_active_pointer(self) -> None:
         with self._workspace() as root:

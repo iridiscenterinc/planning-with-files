@@ -8,12 +8,14 @@ import secrets
 import shutil
 import stat
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from .constants import PLANNING_FILES, PLAN_PREVIEW_LINES, PROGRESS_TAIL_LINES
 from .paths import (
     MULTIPLE_PLANS_MESSAGE,
+    _slug_plan_dir,
     attestation_path_for,
     multiple_plans_require_selector,
     plan_id_for,
@@ -39,9 +41,14 @@ def head_lines(path: Path, limit: int) -> str:
     return "\n".join(lines[:limit])
 
 
+def _fold_accents(name: str) -> str:
+    unaccented = re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFD", name))
+    return unicodedata.normalize("NFC", unaccented)
+
+
 def slugify(name: str) -> str:
-    """Same transform as init-session.sh: lowercase, non-alphanumerics to dashes, 40 chars."""
-    lowered = name.lower()
+    """Same transform as init-session.sh: accents off, lowercase, non-alphanumerics to dashes, 40 chars."""
+    lowered = _fold_accents(name).lower()
     dashed = re.sub(r"[^a-z0-9]", "-", lowered)
     dashed = re.sub(r"-{2,}", "-", dashed).strip("-")
     return dashed[:40]
@@ -206,8 +213,27 @@ def init_plan(
         today = _dt.date.today().isoformat()
         slug = slugify(name)
         if slug:
-            plan_dir = planning_root / f"{today}-{slug}"
-            plan_dir.mkdir(exist_ok=True)
+            # A folded name can match a different task in either creation order.
+            # Only ordinary names can resume an existing, unmarked daily ID.
+            base = f"{today}-{slug}"
+            folded = _fold_accents(name) != name
+            counter = 1
+            while True:
+                plan_dir = planning_root / (base if counter == 1 else f"{base}-{counter}")
+                try:
+                    plan_dir.mkdir()
+                except FileExistsError:
+                    if (
+                        counter == 1 and not folded
+                        and _slug_plan_dir(planning_root, base) is not None
+                        and not os.path.lexists(plan_dir / ".generated-id")
+                    ):
+                        break
+                    counter += 1
+                    continue
+                if folded or counter > 1:
+                    (plan_dir / ".generated-id").touch(exist_ok=False)
+                break
         else:
             # A generated ID always starts a new plan, even if a name already uses that ID.
             for _ in range(8):

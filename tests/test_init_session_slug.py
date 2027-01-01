@@ -77,6 +77,38 @@ class InitSessionSlugTests(unittest.TestCase):
             expected = root / ".planning" / f"{today}-foo-bar-baz"
             self.assertTrue(expected.is_dir(), f"got {[p.name for p in (root / '.planning').iterdir()]}")
 
+    def test_slug_keeps_the_base_letter_of_accented_letters(self) -> None:
+        for name, slug in (
+            ("Relat\u00f3rio de Inspe\u00e7\u00e3o", "relatorio-de-inspecao"),
+            ("\u00c9T\u00c9 \u00c4nderung", "ete-anderung"),
+            ("\u010ce\u0161tina \u0130zmir", "cestina-izmir"),
+            ("Revisa\u0303o", "revisao"),
+        ):
+            with self.subTest(slug=slug), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                result = self.run_init(root, name)
+                self.assertEqual(0, result.returncode, result.stderr)
+                dirs = [p.name for p in (root / ".planning").iterdir() if p.is_dir()]
+                self.assertEqual([f"{date.today().isoformat()}-{slug}"], dirs)
+                # Plugins use this empty marker to avoid reusing the plan under its ASCII spelling.
+                self.assertEqual(b"", (root / ".planning" / dirs[0] / ".generated-id").read_bytes())
+
+    def test_equivalent_vietnamese_names_use_the_same_slug_and_keep_existing_plans(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            planning = root / ".planning"
+            plan_id = f"{date.today().isoformat()}-tieng-viet"
+            first = self.run_init(root, "Ti\u1ebfng Vi\u1ec7t")
+            self.assertEqual(0, first.returncode, first.stderr)
+            original = planning / plan_id / "task_plan.md"
+            self.assertTrue(original.is_file())
+            original.write_bytes(b"Keep this plan.\n")
+            second = self.run_init(root, "Tie\u0302\u0301ng Vie\u0323\u0302t")
+            self.assertEqual(0, second.returncode, second.stderr)
+            self.assertEqual(b"Keep this plan.\n", original.read_bytes())
+            self.assertTrue((planning / f"{plan_id}-2" / "task_plan.md").is_file())
+            self.assertEqual(f"{plan_id}-2", (planning / ".active_plan").read_text(encoding="utf-8").strip())
+
     def test_slug_collision_appends_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -86,6 +118,8 @@ class InitSessionSlugTests(unittest.TestCase):
             today = date.today().isoformat()
             self.assertTrue((root / ".planning" / f"{today}-same-name").is_dir())
             self.assertTrue((root / ".planning" / f"{today}-same-name-2").is_dir())
+            self.assertFalse((root / ".planning" / f"{today}-same-name" / ".generated-id").exists())
+            self.assertEqual(b"", (root / ".planning" / f"{today}-same-name-2" / ".generated-id").read_bytes())
 
     def test_plan_dir_flag_default_slug(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
